@@ -129,8 +129,10 @@ Then each iteration:
    residual within 4 FWHM: flux, position shift, size and ellipticity (PSF derivatives), radial
    rings with angular modes up to m = 4 (wing and halo structure), and narrow core terms (a
    central spike and thin rings at 0–4 px, possibly off-centre with modes up to m = 2) because
-   bright stars' cores are sharper than the PSF.  These terms are part of the star's light and
-   of its `psfFlux`.  Saturated stars without a Gaia position get their position from the
+   bright stars' cores are sharper than the PSF.  These terms are part of the star's light.
+   With `brightCorrFlux` = `"psf"` (the default) only the PSF-shaped flux term is added to
+   `psfFlux`; `"total"` adds all the light of the correction image (the rings and core terms carry
+   light too, and the aperture flux always includes it).  Saturated stars always use `"psf"`.  Saturated stars without a Gaia position get their position from the
    unsaturated wings.
 5. **Refine centroids.**  Gauss–Newton position steps from the PSF derivatives.  First
    iteration: all sources, up to 3 rounds with step caps 1.5, 0.8, 0.4 px; later: only the new

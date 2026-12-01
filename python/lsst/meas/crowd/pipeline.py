@@ -102,6 +102,11 @@ PIPELINE_DEFAULTS = dict(
                               #   (same results, ~2-3x fewer basis builds per pass)
     brightCorrSigma=100.0,   # ... for stars with amp*psfPeak/noise above this (or SAT)
     brightCorrRadiusFwhm=4.0,
+    brightCorrFlux="psf",     # light of the correction terms counted in psfFlux: "psf" = only the
+    #   PSF-shaped flux term (the original behaviour); "total" = all the light of the correction
+    #   image (rings and core terms carry light too; the aperture flux always includes it, so with
+    #   "psf" apMag - psfMag is offset for corrected stars and psfFlux depends on how the fit splits
+    #   the light between the flux term and the rings).  Saturated stars always use "psf"
     brightCorrRadial=True,   # ... plus radial-profile terms (core/wing shape mismatch)
     brightCoreRingsPx=(0.0, 1.0, 2.0, 3.0, 4.0),  # bright (unsaturated) stars also get NARROW
     brightCoreRingSigma=0.6,  #   radial terms (a central spike + thin rings at these radii [px],
@@ -2291,6 +2296,7 @@ def brightStarCorrections(exposure, S, fit, model, psfPeak, noise, fwhm, badBitm
                 info[j] = dict(x=float(S["xy"][j, 0]), y=float(S["xy"][j, 1]), snr=float(snr[j]),
                                nSat=int((sat[ys, xs] & ring).sum()),
                                flux=float(coef[0] * amps[j] * k), dfluxPct=float(100 * coef[0] * k),
+                               fluxTotal=float(imgs[j].sum()),
                                dx=float(-coef[1] * k), dy=float(-coef[2] * k),
                                chi2Before=float(np.mean(r ** 2)), chi2After=float(np.mean(r2 ** 2)))
     return corr, info
@@ -3572,9 +3578,14 @@ def runInnerAdaptive(exposure, psf, badBitmask, S, P, outerIdx=0, thresholdStart
                              prevAmp=np.full(len(S["xy"]), np.nan))
     finalMissing = bool(ca.isMissing(diag, target, P["zSig"], P["minExcess"])[0]) if diag else True
     ampsOut = np.array([]) if fit is None else fit["amps"].copy()
+    if P["brightCorrFlux"] not in ("psf", "total"):
+        raise ValueError(f"brightCorrFlux must be 'psf' or 'total', not {P['brightCorrFlux']!r}")
+    fluxKey = "fluxTotal" if P["brightCorrFlux"] == "total" else "flux"
     for j, d in bcorr.items():
         if j < len(ampsOut):
-            ampsOut[j] += d["flux"]
+            # saturated stars: the correction is constrained only around the masked core, so its
+            # total light there is an extrapolation -- they keep the PSF-shaped flux term
+            ampsOut[j] += d["flux"] if d.get("nSat", 0) else d.get(fluxKey, d["flux"])
     if P["brightCorr"]:
         printBrightCorrections(bcorr)
     return dict(modelFull=modelFull, residualFull=data - modelFull, peaks=_xy(S),
