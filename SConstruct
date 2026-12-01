@@ -24,7 +24,19 @@ def eigenInclude():
                        "contains Eigen/SparseCore")
 
 
+def pybind11Include():
+    """Return pybind11's header directory from the Python package (the conda environment), or
+    None.  Recent stacks have no pybind11 eups product."""
+    try:
+        import pybind11
+    except ImportError:
+        return None
+    return pybind11.get_include()
+
+
 # Python-only packages would use scripts.BasicSConstruct("meas_crowd", disableCc=True)
 scripts.BasicSConstruct.initialize("meas_crowd")
 env.AppendUnique(CPPPATH=[eigenInclude()])
+if pybind11Include():
+    env.AppendUnique(CPPPATH=[pybind11Include()])
 scripts.BasicSConstruct.finish()
