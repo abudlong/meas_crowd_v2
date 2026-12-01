@@ -222,14 +222,16 @@ OUT=/sdf/data/rubin/user/$USER/crowd/visit2025062100433 PKG=$PWD bash examples/u
 | `VISIT`, `REPO`, `COLL` | what to fit | 2025062100433, `dp2_prep`, `LSSTCam/runs/DRP/DP2` |
 | `PER_DET` | array tasks (1 CPU each) per detector | 5 (189 detectors -> 945 tasks) |
 | `MAXRUN` | most tasks running at once | 1000 |
+| `MEM` | memory per fit task | `16G` |
 | `CONFIG`, `PLOTS` | as for one detector | `stellar`, `none` |
 | `OUT` | output directory (required) | |
 | `PKG` | your meas_crowd checkout | `$HOME/meas_crowd` |
 
 To test on a few detectors first, write their numbers (one per line) to `$OUT/detectors.txt`
 before submitting: an existing list is used instead of the Butler query.  At 8 GB per task the
-memory of the whole array (about 7.5 TB for 945 tasks) can limit how many tasks run at once;
-check `MaxRSS` in `sacct` on a test detector and lower `--mem` if it allows.  Resubmitting the
+memory of the whole array can limit how many tasks run at once (16 GB x 945 tasks is about
+15 TB); check `MaxRSS` in `sacct` on a test detector and set `MEM=` just above the largest
+(8 GB was too little for detector 94: `exit 137` and `oom_kill` in the log).  Resubmitting the
 same command fits only the missing tiles.
 
 **Run times.**  Every fit and stitch task records its start and end time and exit code in
@@ -267,6 +269,7 @@ places; `python examples/validate_settings.py list` prints the tasks.
 crowdDetector.py fit    VISIT DETECTOR [--out DIR] [--tile 400] [--pad 30]
                         [--region XMIN XMAX YMIN YMAX] [--task-index K --n-tasks N]
                         [--repo dp2_prep] [--collection LSSTCam/runs/DRP/DP2]
+                        [--visit-image-collections COLLECTIONS]  (default: --collection)
                         [--max-outer 3] [--max-inner 15] [--config stellar|crowded|FILE]
                         [--plots sample|all|none|TILE,TILE] [--all-source-pages] [--overwrite]
 crowdDetector.py stitch [--out DIR]

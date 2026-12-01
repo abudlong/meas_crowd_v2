@@ -33,6 +33,7 @@ export REPO=${REPO:-dp2_prep}
 export COLL=${COLL:-LSSTCam/runs/DRP/DP2}
 export PER_DET=${PER_DET:-5}          # array tasks (1 CPU each) per detector; 189 x 5 = 945 CPUs
 MAXRUN=${MAXRUN:-1000}                # cap on simultaneously running tasks (= cores)
+MEM=${MEM:-16G}                       # memory per fit task (8G was OOM-killed on detector 94)
 export CONFIG=${CONFIG:-stellar}
 export PLOTS=${PLOTS:-none}           # 'sample' writes 7 tiles of plots per detector (slower)
 export OUT=${OUT:?set OUT=output directory}
@@ -101,7 +102,7 @@ echo "submit $(date +%s)" > "$OUT/timing/submit.txt"
 SB="sbatch --parsable --partition=milano --account=rubin:developers --export=ALL"
 
 FIT=$($SB --job-name=crowd_visit_fit --array=0-$((NTASKS - 1))%$MAXRUN --cpus-per-task=1 \
-  --mem=8G --time=02:00:00 --output="$OUT/logs/fit_%a.log" "$OUT/jobs/fit.sh")
+  --mem=$MEM --time=02:00:00 --output="$OUT/logs/fit_%a.log" "$OUT/jobs/fit.sh")
 
 STITCH=$($SB --dependency=afterany:$FIT --job-name=crowd_visit_stitch --array=1-$NDET \
   --cpus-per-task=1 --mem=16G --time=00:30:00 --output="$OUT/logs/stitch_%a.log" "$OUT/jobs/stitch.sh")

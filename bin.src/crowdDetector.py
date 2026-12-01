@@ -87,6 +87,11 @@ def main(argv=None):
     f.add_argument("--region", type=int, nargs=4, metavar=("XMIN", "XMAX", "YMIN", "YMAX"))
     f.add_argument("--repo", default="dp2_prep")
     f.add_argument("--collection", default="LSSTCam/runs/DRP/DP2")
+    f.add_argument("--visit-image-collections", default=None,
+                   help="collections searched for the visit image, its source catalogue and the "
+                        "neighbouring detectors (default: --collection; the library default "
+                        "'LSSTCam/runs/*' searches every run of the repo, which is slow and can "
+                        "use more than 8 GB on a large repo)")
     f.add_argument("--max-outer", type=int, default=None, help="default: the configuration's, else 3")
     f.add_argument("--max-inner", type=int, default=None, help="default: the configuration's, else 15")
     f.add_argument("--config", default="stellar",
@@ -131,6 +136,7 @@ def main(argv=None):
         detector.fitTiles(args.visit, args.detector, cfg, outDir=args.out, tile=args.tile, pad=args.pad,
                           taskIndex=args.task_index, nTasks=args.n_tasks, region=args.region,
                           repo=args.repo, collection=args.collection, overwrite=args.overwrite,
+                          visitImageCollections=args.visit_image_collections or args.collection,
                           **{k: v for k, v in (("maxOuter", args.max_outer),
                                                ("maxInner", args.max_inner)) if v is not None},
                           jointSolver=args.joint_solver, nJobs=args.n_jobs,
