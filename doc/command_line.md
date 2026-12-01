@@ -222,6 +222,7 @@ OUT=/sdf/data/rubin/user/$USER/crowd/visit2025062100433 PKG=$PWD bash examples/u
 | `VISIT`, `REPO`, `COLL` | what to fit | 2025062100433, `dp2_prep`, `LSSTCam/runs/DRP/DP2` |
 | `PER_DET` | array tasks (1 CPU each) per detector | 5 (189 detectors -> 945 tasks) |
 | `MAXRUN` | most tasks running at once | 1000 |
+| `CHUNK` | most tasks per job array; more tasks are split into several arrays | the cluster's `MaxArraySize` − 1 |
 | `MEM` | memory per fit task | `16G` |
 | `CONFIG`, `PLOTS` | as for one detector | `stellar`, `none` |
 | `OUT` | output directory (required) | |
@@ -244,7 +245,13 @@ same command fits only the missing tiles.
   median and slowest detector, and a list of incomplete or failed detectors.
 
 `python examples/visit_timing.py $OUT --per-det 5` rewrites the log at any time, also while the
-run is going.  A resubmission clears `$OUT/timing/`, so the log then times the resubmitted run
+run is going.  `examples/inspect_visit_run.ipynb` (LSST kernel; set `OUT` and `MEAS_CROWD` in its
+first cell) shows the status of every detector and why tiles failed, the run times and an
+estimate for a full visit, a detector's images and per-tile fit quality, the catalogue against
+Gaia, single tiles, and all detectors side by side.  `examples/compare_tile_runs.ipynb` compares two runs of the same
+tiles (e.g. the visit run against a refit of a few tiles with other settings): sources, time and
+residual/σ per tile, the sources only one run has, zooms on the saturated stars, and the source
+density against distance from them (fake sources on rings, spikes and halos show as an excess).  A resubmission clears `$OUT/timing/`, so the log then times the resubmitted run
 only (tiles already on disk are skipped and take no time).
 
 ## Comparing settings across the detector
