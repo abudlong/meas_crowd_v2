@@ -205,6 +205,33 @@ crowd.plotTile(f"{OUT}/tile_x0740_y0800_371x400.fits")      # any tile file (ls 
 extension (DATA, MODEL, RESIDUAL, RESIDUAL_SIGMA, ...) into its own frame; `ds9
 "$OUT/detector_mosaic.fits[RESIDUAL]"` opens one.
 
+## A whole visit (all detectors)
+
+`examples/usdf_visit_array.sh` fits every detector of a visit as one Slurm array.  It asks the
+Butler which detectors have a `visit_image` for the visit, writes them to `$OUT/detectors.txt`,
+and gives each detector `PER_DET` one-CPU tasks that share its 110 tiles.  Results go to
+`$OUT/det_NNN/`, one folder per detector, and a stitch + plot array (one task per detector)
+follows once every fit task has ended.
+
+```bash
+OUT=/sdf/data/rubin/user/$USER/crowd/visit2025062100433 PKG=$PWD bash examples/usdf_visit_array.sh
+```
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `VISIT`, `REPO`, `COLL` | what to fit | 2025062100433, `dp2_prep`, `LSSTCam/runs/DRP/DP2` |
+| `PER_DET` | array tasks (1 CPU each) per detector | 5 (189 detectors -> 945 tasks) |
+| `MAXRUN` | most tasks running at once | 1000 |
+| `CONFIG`, `PLOTS` | as for one detector | `stellar`, `none` |
+| `OUT` | output directory (required) | |
+| `PKG` | your meas_crowd checkout | `$HOME/meas_crowd` |
+
+To test on a few detectors first, write their numbers (one per line) to `$OUT/detectors.txt`
+before submitting: an existing list is used instead of the Butler query.  At 8 GB per task the
+memory of the whole array (about 7.5 TB for 945 tasks) can limit how many tasks run at once;
+check `MaxRSS` in `sacct` on a test detector and lower `--mem` if it allows.  Resubmitting the
+same command fits only the missing tiles.
+
 ## Comparing settings across the detector
 
 Before changing the settings of a whole-detector run, compare old and new settings on tiles
