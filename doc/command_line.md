@@ -232,6 +232,19 @@ memory of the whole array (about 7.5 TB for 945 tasks) can limit how many tasks 
 check `MaxRSS` in `sacct` on a test detector and lower `--mem` if it allows.  Resubmitting the
 same command fits only the missing tiles.
 
+**Run times.**  Every fit and stitch task records its start and end time and exit code in
+`$OUT/timing/`, and a last job writes `$OUT/logs/visit_timing.log`:
+
+* per detector: fit wall time (first fit task start to last fit task end), CPU time summed over
+  its tasks, stitch time, their total, the number of tiles written and of failed tasks;
+* for the whole visit: wall time from the first task start to the last task end, and from
+  submission (including the queue wait), the CPU time of all tasks in core-hours, the fastest,
+  median and slowest detector, and a list of incomplete or failed detectors.
+
+`python examples/visit_timing.py $OUT --per-det 5` rewrites the log at any time, also while the
+run is going.  A resubmission clears `$OUT/timing/`, so the log then times the resubmitted run
+only (tiles already on disk are skipped and take no time).
+
 ## Comparing settings across the detector
 
 Before changing the settings of a whole-detector run, compare old and new settings on tiles
