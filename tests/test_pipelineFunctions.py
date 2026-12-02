@@ -226,6 +226,24 @@ class BrightStarTermsTestCase(unittest.TestCase):
         self.assertLess(chi[2], chi[0])
         self.assertLess(chi[2], 1.0)
 
+    def testSaturatedNeighbourNotOwnSaturation(self):
+        """A SAT patch within the terms' radius but off the core sets nSat, not nSatCore."""
+        exp, S, fit, model, peak, fwhm, (cy, cx) = self._star(0.0)
+        counts = {}
+        for where in ("neighbour", "core"):
+            mask = np.zeros_like(exp.image.array, int)
+            if where == "neighbour":
+                mask[cy + 10:cy + 13, cx - 1:cx + 2] = 1      # ~11 px = 2.4 FWHM away
+            else:
+                mask[cy - 1:cy + 2, cx - 1:cx + 2] = 1
+            ex = lsstStubs.FakeExposure(exp.image.array, exp.variance.array, mask=mask)
+            fit["good"] = mask == 0
+            _, info = pl.brightStarCorrections(ex, S, fit, model, peak, 23.5, fwhm, 1)
+            counts[where] = (info[0]["nSat"], info[0]["nSatCore"], pl._ownSat(info[0]))
+        self.assertEqual(counts["neighbour"], (9, 0, False))   # keeps its total correction flux
+        self.assertEqual(counts["core"], (9, 9, True))         # keeps the PSF-shaped flux only
+        self.assertTrue(pl._ownSat(dict(nSat=3)))               # old info without nSatCore
+
 
 class ModelErrorTestCase(unittest.TestCase):
     def _run(self, epsTrue):

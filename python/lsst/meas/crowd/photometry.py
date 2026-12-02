@@ -482,7 +482,7 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
         ``extended``, ``inInterior``, ``psfFlux``, ``psfFluxErr``, ``psfSnr``, ``psfMag``,
         ``psfMagErr``, ``apFlux``, ``apFluxErr``, ``apCoverage``, ``apCorr``, ``apMag``,
         ``apMagErr``, ``apMinusPsf``, ``apResidFrac``, ``brightCorr``, ``bcFluxFrac``,
-        ``bcShapeFrac``, ``bcApFrac``, ``bcChi2Before``, ``bcChi2After``, ``bcNSat`` (and, with
+        ``bcShapeFrac``, ``bcApFrac``, ``bcChi2Before``, ``bcChi2After``, ``bcNSat``, ``bcNSatCore`` (and, with
         ``gaia``, the `compareWithGaia`
         columns); ``meta`` has the zero point and aperture settings.  The columns and their
         units are described in ``doc/catalog_columns.md``.
@@ -518,6 +518,7 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
     bcFrac, bcShapeFrac, bcApFrac = (np.full(n, np.nan) for _ in range(3))
     bcChi2Before, bcChi2After = np.full(n, np.nan), np.full(n, np.nan)
     bcNSat = np.zeros(n, np.int32)
+    bcNSatCore = np.zeros(n, np.int32)
     ones = np.ones_like(var)
     corrected = res.get("brightCorr", {})
     corrAll = (res["modelFull"] - fit["modelFull"]) if corrected else None
@@ -559,6 +560,7 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
                                            radius, X0, Y0)[0] / tot
             bcChi2Before[j], bcChi2After[j] = d.get("chi2Before", np.nan), d.get("chi2After", np.nan)
             bcNSat[j] = d.get("nSat", 0)
+            bcNSatCore[j] = d.get("nSatCore", d.get("nSat", 0))
     pm, pme = fluxToMag(flux, ferr, zp)
     am, ame = fluxToMag(ap, ape, zp)
     t = Table()
@@ -589,6 +591,7 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
     t["brightCorr"] = isBc
     t["bcFluxFrac"], t["bcShapeFrac"], t["bcApFrac"] = bcFrac, bcShapeFrac, bcApFrac
     t["bcChi2Before"], t["bcChi2After"], t["bcNSat"] = bcChi2Before, bcChi2After, bcNSat
+    t["bcNSatCore"] = bcNSatCore
     t.meta.update(zeroPoint=zp, zeroPointSource=how, apertureRadiusPx=radius,
                   apertureCorrection=apcorr, fwhmPx=fwhm)
     if verbose:

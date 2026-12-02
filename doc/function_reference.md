@@ -360,7 +360,7 @@ On top of the joint model, within ``radiusFwhm`` FWHM, each bright star's residu
 | Returns | Type | Description |
 | --- | --- | --- |
 | `corr` | `numpy.ndarray` | Correction image (add to the joint model). |
-| `info` | `dict` [`int`, `dict`] | Per corrected star: ``x``, ``y``, ``snr``, ``nSat``, ``flux``, ``dfluxPct``, ``dx``, ``dy``, ``chi2Before``, ``chi2After``. |
+| `info` | `dict` [`int`, `dict`] | Per corrected star: ``x``, ``y``, ``snr``, ``nSat``, ``nSatCore``, ``flux``, ``dfluxPct``, ``dx``, ``dy``, ``chi2Before``, ``chi2After``. |
 
 ### pipeline.printBrightCorrections
 

@@ -2175,6 +2175,11 @@ def _zoneFlags(xy, zoneMask, X0, Y0):
     return zoneMask[iy, ix]
 
 
+def _ownSat(d):
+    """True if a corrected star's own core is saturated (``nSatCore``; ``nSat`` for old info)."""
+    return bool(d.get("nSatCore", d.get("nSat", 0)))
+
+
 def shareCorrections(bcorr, fit):
     """Share the correction light of overlapping corrected stars out by their PSF models.
 
@@ -2205,7 +2210,7 @@ def shareCorrections(bcorr, fit):
     js = []
     for j, d in bcorr.items():
         c = comps[j] if j < len(comps) else None
-        if ("img" in d and not d.get("nSat", 0) and c is not None
+        if ("img" in d and not _ownSat(d) and c is not None
                 and c["stamp"].shape == d["img"].shape and amps[j] > 0):
             js.append(j)
     if len(js) < 2:
@@ -2302,7 +2307,7 @@ def brightStarCorrections(exposure, S, fit, model, psfPeak, noise, fwhm, badBitm
     corr : `numpy.ndarray`
         Correction image (add to the joint model).
     info : `dict` [`int`, `dict`]
-        Per corrected star: ``x``, ``y``, ``snr``, ``nSat``, ``flux``, ``dfluxPct``, ``dx``,
+        Per corrected star: ``x``, ``y``, ``snr``, ``nSat``, ``nSatCore``, ``flux``, ``dfluxPct``, ``dx``,
         ``dy``, ``chi2Before``, ``chi2After``.
     """
     data, good = exposure.image.array, fit["good"]
@@ -2363,6 +2368,9 @@ def brightStarCorrections(exposure, S, fit, model, psfPeak, noise, fwhm, badBitm
                 k = B.get("amp", amps[j]) / amps[j]     # the basis may carry an earlier flux
                 info[j] = dict(x=float(S["xy"][j, 0]), y=float(S["xy"][j, 1]), snr=float(snr[j]),
                                nSat=int((sat[ys, xs] & ring).sum()),
+                               # SAT pixels in this star's own core (a saturated neighbour
+                               # within R does not make it saturated)
+                               nSatCore=int((sat[ys, xs] & (B["rr"] < max(2.0, fwhm))).sum()),
                                flux=float(coef[0] * amps[j] * k), dfluxPct=float(100 * coef[0] * k),
                                fluxTotal=float(imgs[j].sum()),
                                img=imgs[j].astype(np.float32), ys=ys, xs=xs,   # this star's own correction
@@ -3660,7 +3668,7 @@ def runInnerAdaptive(exposure, psf, badBitmask, S, P, outerIdx=0, thresholdStart
         if j < len(ampsOut):
             # saturated stars: the correction is constrained only around the masked core, so its
             # total light there is an extrapolation -- they keep the PSF-shaped flux term
-            ampsOut[j] += d["flux"] if d.get("nSat", 0) else d.get(fluxKey, d["flux"])
+            ampsOut[j] += d["flux"] if _ownSat(d) else d.get(fluxKey, d["flux"])
     if P["brightCorr"]:
         printBrightCorrections(bcorr)
     return dict(modelFull=modelFull, residualFull=data - modelFull, peaks=_xy(S),

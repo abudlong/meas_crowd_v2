@@ -190,6 +190,7 @@ The joint fit itself is replaced by a plain least-squares fit where the test nee
 | `ShareCorrectionsTestCase.testSaturatedStarsLeftOut` | Saturated stars keep their own image | the pair with one star saturated | nothing shared, the other star's image unchanged |
 | `BrightStarTermsTestCase.testCoreRings` | Per-star correction terms for a sharper core | a bright star (flux 2.2×10⁶) with 3 % of its light in a core sharper than the PSF | χ² > 1.5 without the narrow core rings, < 1.1 with; central residual 10× smaller |
 | `BrightStarTermsTestCase.testLopsidedCore` | Lopsided (off-centre) core terms | the same star with the sharp core 0.3 px off | χ² lower with core modes, and < 1 |
+| `BrightStarTermsTestCase.testSaturatedNeighbourNotOwnSaturation` | A saturated neighbour does not make a star saturated | a 3×3 SAT patch 2.4 FWHM away, then on the core | `nSat` counts both; `nSatCore` (which picks the PSF-only flux) only the core one |
 | `ModelErrorTestCase.testRecoversModelError` | Measuring the PSF model error ε | 121 stars whose truth differs from the model by 0.5 % per pixel | ε = 0.005 ± 0.0015 |
 | `ModelErrorTestCase.testZeroForPerfectModel` | ... and zero when the model is right | the same with ε = 0 | ε = 0 |
 | `SaturationLevelTestCase.testLevels` | Saturation level from the SAT pixels | SAT pixels at 98000; then interpolated SAT pixels and one bright pixel at 60000; then no SAT; then a given level | 98000; 60000 ("lower bound"); None; the given 1.2×10⁵ |

@@ -76,7 +76,8 @@ exposure has a WCS (always for a `visit_image`).
 | `bcShapeFrac` | float | – | The part of `bcFluxFrac` not in the PSF-shaped term (rings, core and shift terms) |
 | `bcApFrac` | float | – | Fraction of the correction image's flux inside the aperture (the rest is what `apCorr` restores) |
 | `bcChi2Before`, `bcChi2After` | float | – | Mean squared normalised residual in the terms' fit region before and after the terms |
-| `bcNSat` | int | – | Saturated pixels within the terms' radius |
+| `bcNSat` | int | – | Saturated pixels within the terms' radius (a saturated neighbour counts) |
+| `bcNSatCore` | int | – | Saturated pixels within max(2 px, 1 FWHM) of the star. Only stars with `bcNSatCore` > 0 are treated as saturated: their `psfFlux` keeps just the PSF-shaped flux term |
 | `apMag`, `apMagErr` | float | mag (AB), mag | Magnitude of `apFlux` and its error |
 | `apMinusPsf` | float | mag | `apMag − psfMag`; ≈ 0 for well-fitted point sources, < 0 for extended sources or a PSF that is too narrow |
 
