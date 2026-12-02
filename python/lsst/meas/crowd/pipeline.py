@@ -4347,11 +4347,18 @@ def extendPsfWingsKeep(psf, point, size=81, blend=(12.0, 16.0), keepAngular=Fals
         The extended constant PSF (the input PSF if the fit fails).
     """
     kernel = psf.computeKernelImage(point).array.astype(float).copy()
+    kernel /= kernel.sum()
     try:
         _, info = L.extendKernelWithMoffat(kernel, newSize=size)
     except Exception as e:
         print(f"  PSF wing extension failed ({type(e).__name__}: {e}) -- keeping current PSF")
         return psf
+    if "floor" in info:          # a degenerate first fit: the kernel had a floor (pedestal)
+        kernel -= info["floor"]
+        kernel /= kernel.sum()
+        if verbose:
+            print(f"  PSF wing fit degenerate ({info['firstFit']}): removed the kernel's floor "
+                  f"({info['floor']:.2e} of the flux per px) and refitted")
     A, a, b = info["A"], info["a"], info["beta"]
     H, h = size // 2, kernel.shape[0] // 2
     emb = np.zeros((2 * H + 1, 2 * H + 1))

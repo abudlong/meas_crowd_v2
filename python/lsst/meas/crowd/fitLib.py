@@ -4349,38 +4349,8 @@ def kernelToLsstPsf(kernel):
     return KernelPsf(afwMath.FixedKernel(img))
 
 
-def extendKernelWithMoffat(kernel, newSize=81, fitR=(6.0, 14.0), blend=(12.0, 16.0)):
-    """Replace the noisy outer part of a PSF kernel by an analytic Moffat tail.
-
-    The azimuthal-mean profile between ``fitR[0]`` and ``fitR[1]`` px is fitted with
-    ``A * (1 + (r/a)^2)^-b`` (relative weighting, so faint outer bins count).  The new kernel
-    equals the original inside ``blend[0]``, the Moffat beyond ``blend[1]``, with a linear
-    cross-fade between, and is renormalised -- fitted amplitudes then become total fluxes
-    including the tail.  Works on an already-extended kernel too.
-
-    Parameters
-    ----------
-    kernel : `numpy.ndarray`
-        PSF kernel.
-    newSize : `int`, optional
-        Size of the new kernel [px] (odd).
-    fitR : `tuple` [`float`, `float`], optional
-        Radial range of the Moffat fit [px].
-    blend : `tuple` [`float`, `float`], optional
-        Radial range of the cross-fade [px].
-
-    Returns
-    -------
-    new_kernel : `numpy.ndarray`
-        Extended, normalised kernel.
-    info : `dict`
-        Moffat ``A``, ``a``, ``beta`` and ``tailFrac`` (flux fraction beyond ``blend[1]``).
-
-    Raises
-    ------
-    RuntimeError
-        Raised if the Moffat fit fails.
-    """
+def _moffatTail(kernel, newSize, fitR, blend):
+    """Fit and attach a Moffat tail to a kernel (see `extendKernelWithMoffat`)."""
     n = kernel.shape[0]
     h = n // 2
     u = np.arange(-h, h + 1)
@@ -4392,7 +4362,7 @@ def extendKernelWithMoffat(kernel, newSize=81, fitR=(6.0, 14.0), blend=(12.0, 16
     moffat = lambda rr, A, a, b: A * (1.0 + (rr / a) ** 2) ** (-b)
     sigma = np.clip(prof, 1e-6 * np.nanmax(np.abs(prof)), None)      # relative weighting
     (A, a, b), _ = curve_fit(moffat, rc, prof, p0=[max(prof[0], 1e-12), 4.0, 3.0], sigma=sigma,
-                             bounds=([0.0, 0.5, 1.05], [np.inf, 60.0, 12.0]), maxfev=5000)
+                             bounds=([0.0, 0.5, 1.05], [np.inf, MOFFAT_MAX_A, 12.0]), maxfev=5000)
 
     H = newSize // 2
     v = np.arange(-H, H + 1)
@@ -4406,8 +4376,80 @@ def extendKernelWithMoffat(kernel, newSize=81, fitR=(6.0, 14.0), blend=(12.0, 16
     w = np.clip((b1 - R) / (b1 - b0), 0.0, 1.0)                      # 1 inside b0, 0 beyond b1
     out = w * core + (1.0 - w) * tail
     out = out / out.sum()
-    info = dict(A=float(A), a=float(a), beta=float(b), tailFrac=float(out[R > b1].sum()))
-    return out, info
+    return out, dict(A=float(A), a=float(a), beta=float(b), tailFrac=float(out[R > b1].sum()))
+
+
+MOFFAT_MAX_A = 60.0   # upper bound of the Moffat core width a [px] in `extendKernelWithMoffat`
+
+
+def _moffatDegenerate(info, maxTailFrac):
+    # a Moffat "wing" as wide as the bound, or holding too much of the flux, is not a PSF wing:
+    # the kernel's profile hardly falls off (e.g. a pedestal in the PSF model)
+    return info["a"] >= 0.999 * MOFFAT_MAX_A or info["tailFrac"] > maxTailFrac
+
+
+def extendKernelWithMoffat(kernel, newSize=81, fitR=(6.0, 14.0), blend=(12.0, 16.0),
+                           maxTailFrac=0.2):
+    """Replace the noisy outer part of a PSF kernel by an analytic Moffat tail.
+
+    The azimuthal-mean profile between ``fitR[0]`` and ``fitR[1]`` px is fitted with
+    ``A * (1 + (r/a)^2)^-b`` (relative weighting, so faint outer bins count).  The new kernel
+    equals the original inside ``blend[0]``, the Moffat beyond ``blend[1]``, with a linear
+    cross-fade between, and is renormalised -- fitted amplitudes then become total fluxes
+    including the tail.  Works on an already-extended kernel too.
+
+    A degenerate fit -- ``a`` at its upper bound (`MOFFAT_MAX_A`), or more than ``maxTailFrac``
+    of the flux beyond ``blend[1]`` -- means the kernel's profile hardly falls off, typically a
+    constant floor (pedestal) in the PSF model: such a tail would put most of the flux at large
+    radii (an LSSTCam tile once got a 60 px FWHM this way).  The kernel's floor (the median of
+    its outermost ring, if positive) is then subtracted and the fit repeated; if that is still
+    degenerate, `RuntimeError` is raised and callers keep their PSF.
+
+    Parameters
+    ----------
+    kernel : `numpy.ndarray`
+        PSF kernel.
+    newSize : `int`, optional
+        Size of the new kernel [px] (odd).
+    fitR : `tuple` [`float`, `float`], optional
+        Radial range of the Moffat fit [px].
+    blend : `tuple` [`float`, `float`], optional
+        Radial range of the cross-fade [px].
+    maxTailFrac : `float`, optional
+        Largest accepted flux fraction beyond ``blend[1]``.
+
+    Returns
+    -------
+    new_kernel : `numpy.ndarray`
+        Extended, normalised kernel.
+    info : `dict`
+        Moffat ``A``, ``a``, ``beta`` and ``tailFrac`` (flux fraction beyond ``blend[1]``);
+        after a degenerate first fit also ``floor`` (subtracted from the normalised input
+        kernel) and ``firstFit`` (a description of the rejected fit).
+
+    Raises
+    ------
+    RuntimeError
+        Raised if the Moffat fit fails or stays degenerate.
+    """
+    kernel = np.asarray(kernel, float)
+    kernel = kernel / kernel.sum()
+    out, info = _moffatTail(kernel, newSize, fitR, blend)
+    if not _moffatDegenerate(info, maxTailFrac):
+        return out, info
+    first = f"a={info['a']:.1f}px, beta={info['beta']:.2f}, {100 * info['tailFrac']:.0f}% of the flux in the tail"
+    h = kernel.shape[0] // 2
+    u = np.arange(-h, h + 1)
+    floor = float(np.median(kernel[np.hypot(*np.meshgrid(u, u)) >= h - 1.5]))
+    if floor > 0:
+        k2 = kernel - floor
+        if k2.sum() > 0:
+            out, info = _moffatTail(k2 / k2.sum(), newSize, fitR, blend)
+            if not _moffatDegenerate(info, maxTailFrac):
+                info.update(floor=floor, firstFit=first)
+                return out, info
+            first += f"; after removing a floor of {floor:.2e}: a={info['a']:.1f}px, beta={info['beta']:.2f}"
+    raise RuntimeError(f"degenerate Moffat tail ({first})")
 
 
 def extendPsfWings(psf, point, size=81, verbose=True, **kw):
@@ -4438,6 +4480,9 @@ def extendPsfWings(psf, point, size=81, verbose=True, **kw):
         print(f"  PSF wing extension failed ({type(e).__name__}: {e}) -- keeping current PSF")
         return psf
     if verbose:
+        if "floor" in info:
+            print(f"  PSF wing fit degenerate ({info['firstFit']}): removed the kernel's floor "
+                  f"({info['floor']:.2e} of the flux per px) and refitted")
         print(f"  PSF wings extended: {kernel.shape[0]}px -> {size}px kernel; Moffat "
               f"a={info['a']:.2f}px, beta={info['beta']:.2f}; "
               f"{100 * info['tailFrac']:.2f}% of flux in the tail beyond the blend radius")

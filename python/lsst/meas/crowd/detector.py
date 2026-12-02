@@ -42,7 +42,8 @@ RESIDUAL = DATA - MODEL and RESIDUAL_SIGMA = RESIDUAL / sqrt(VARIANCE), both NaN
 """
 
 __all__ = ["tileSpecs", "tileName", "saveTileProducts", "addTileResiduals", "fitTiles",
-           "stitchTiles", "loadMosaic", "loadTile", "plotTile", "plotDetector"]
+           "stitchTiles", "loadMosaic", "loadTile", "plotTile", "plotDetector", "kernelStats",
+           "gridPsfOutliers", "tileWarnings"]
 
 import contextlib
 import glob
@@ -657,7 +658,12 @@ def fitTiles(visit, detector, config=None, outDir="detector_run", tile=400, pad=
         _TILE["wantKernel"] = set(pickNames)
         print(f"PSF grid: {len(pickNames)} sampled tile(s) fitted with their own PIFF PSF ...")
         res1 = _runTiles(pickNames, nJobs, tAll)
-        kernels = [r[5] for r in res1 if r[1] and r[5] is not None]
+        got = [(r[0], r[5]) for r in res1 if r[1] and r[5] is not None]
+        bad = gridPsfOutliers([k for _, k in got])
+        for j in bad:
+            print(f"PSF grid: tile {got[j][0]}'s PSF is unlike the other samples' ({bad[j]}) -- "
+                  f"left out of the grid; check that tile")
+        kernels = [k for j, (_, k) in enumerate(got) if j not in bad]
         tGrid = time.perf_counter() - tAll
         if len(kernels) >= 1:
             _TILE["tilePsfs"] = gridPsfs(kernels, {n: sess.jobs[n]["interior"] for n in rest},
@@ -809,6 +815,117 @@ def sampleTiles(specs, n, width, height, x0=0, y0=0):
                     picks.append(specs[i])
                     break
     return picks
+
+
+def kernelStats(kernel):
+    """Return a PSF kernel's half-maximum FWHM [px] and its flux fraction within 2 x that FWHM.
+
+    Unlike the second moments, the half-maximum width ignores the wings, and the fraction shows
+    how much flux sits in them.
+    """
+    k = np.asarray(kernel, float)
+    k = k / k.sum()
+    fwhm = 2.0 * np.sqrt(np.count_nonzero(k >= 0.5 * k.max()) / np.pi)
+    h = k.shape[0] // 2
+    u = np.arange(-h, h + 1)
+    yc, xc = np.unravel_index(np.argmax(k), k.shape)
+    r = np.hypot(*np.meshgrid(u - (xc - h), u - (yc - h)))
+    return float(fwhm), float(k[r <= 2.0 * fwhm].sum())
+
+
+def gridPsfOutliers(kernels, maxFwhmRatio=1.5, maxCoreDrop=0.15):
+    """Find sampled PSFs unlike the others: too wide, or too much flux in the wings.
+
+    Parameters
+    ----------
+    kernels : `list` [`tuple`]
+        (x, y, kernel) of every sampled tile's PSF.
+    maxFwhmRatio : `float`, optional
+        Largest accepted ratio of a half-maximum FWHM to the samples' median (or its inverse).
+    maxCoreDrop : `float`, optional
+        Largest accepted drop of the flux fraction within 2 FWHM below the samples' median.
+
+    Returns
+    -------
+    outliers : `dict` [`int`, `str`]
+        Index into ``kernels`` -> the reason.  Empty with fewer than three samples.
+    """
+    if len(kernels) < 3:
+        return {}
+    st = np.array([kernelStats(k) for _, _, k in kernels])
+    mF, mC = np.median(st[:, 0]), np.median(st[:, 1])
+    out = {}
+    for j, (f, c) in enumerate(st):
+        if f > maxFwhmRatio * mF or f < mF / maxFwhmRatio:
+            out[j] = f"FWHM {f:.1f} px, the samples' median {mF:.1f} px"
+        elif c < mC - maxCoreDrop:
+            out[j] = (f"{100 * c:.0f}% of the flux within 2 FWHM, the samples' median "
+                      f"{100 * mC:.0f}%")
+    return out
+
+
+def tileWarnings(cats, fwhms, names, maxFwhmRatio=1.5, maxErrExcess=1.5, snrRange=(30.0, 300.0),
+                 minStars=10):
+    """Flag tiles whose PSF width or flux errors stand out from the detector's other tiles.
+
+    Parameters
+    ----------
+    cats : `list` [`astropy.table.Table`]
+        Each tile's catalogue (its own sources).
+    fwhms : `list` [`float`]
+        Each tile's PSF FWHM [px] (NaN if unknown).
+    names : `list` [`str`]
+        Tile names.
+    maxFwhmRatio : `float`, optional
+        Flag a FWHM more than this times the tiles' median (or less than its inverse).
+    maxErrExcess : `float`, optional
+        Flag a tile whose point sources in ``snrRange`` have a median ``psfMagErr`` more than this
+        times the detector's median at their magnitude.
+    snrRange : `tuple` [`float`, `float`], optional
+        PSF S/N range of the stars used for the error check.
+    minStars : `int`, optional
+        Fewest such stars for the check.
+
+    Returns
+    -------
+    warnings : `list` [`str`]
+        One line per flagged tile.
+    """
+    out = []
+    fw = np.asarray(fwhms, float)
+    if np.isfinite(fw).sum() >= 3:
+        med = np.nanmedian(fw)
+        for n, f in zip(names, fw):
+            if np.isfinite(f) and (f > maxFwhmRatio * med or f < med / maxFwhmRatio):
+                out.append(f"tile {n}: PSF FWHM {f:.1f} px, the tiles' median {med:.1f} px")
+    need = ("psfMag", "psfMagErr", "psfSnr")
+    if len(cats) >= 3 and all(all(c in t.colnames for c in need) for t in cats if len(t)):
+        mags, errs, idx = [], [], []
+        for j, t in enumerate(cats):
+            if not len(t):
+                continue
+            snr = np.asarray(t["psfSnr"], float)
+            ok = (snr > snrRange[0]) & (snr < snrRange[1]) & np.isfinite(np.asarray(t["psfMagErr"], float))
+            if "extended" in t.colnames:
+                ok &= ~np.asarray(t["extended"], bool)
+            mags.append(np.asarray(t["psfMag"], float)[ok])
+            errs.append(np.asarray(t["psfMagErr"], float)[ok])
+            idx.append(np.full(int(ok.sum()), j))
+        if mags:
+            mag, err, idx = np.concatenate(mags), np.concatenate(errs), np.concatenate(idx)
+            if len(mag) >= 3 * minStars:
+                edges = np.arange(np.floor(mag.min() * 4) / 4, mag.max() + 0.25, 0.25)
+                b = np.clip(np.digitize(mag, edges) - 1, 0, len(edges) - 2)
+                medB = np.array([np.median(err[b == i]) if np.any(b == i) else np.nan
+                                 for i in range(len(edges) - 1)])
+                excess = err / medB[b]
+                for j in np.unique(idx):
+                    e = excess[idx == j]
+                    if len(e) >= minStars and np.nanmedian(e) > maxErrExcess:
+                        out.append(f"tile {names[j]}: flux errors {np.nanmedian(e):.1f} x the "
+                                   f"detector's at the same magnitude ({len(e)} stars, S/N "
+                                   f"{snrRange[0]:g}-{snrRange[1]:g})")
+    return out
 
 
 def gridPsfs(kernels, interiors, nNeighbours=4):
@@ -1066,7 +1183,8 @@ def stitchTiles(outDir="detector_run", mosaicName="detector_mosaic.fits",
     -------
     mosaic : `dict`
         ``data``, ``model``, ``resid``, ``residSigma``, ``var``, ``bad``, ``tile`` (tile index map, -1 = not
-        fitted), ``x0``, ``y0``, ``tiles`` (names), ``interiors`` and ``catalog``.
+        fitted), ``x0``, ``y0``, ``tiles`` (names), ``interiors``, ``catalog`` and ``warnings``
+        (tiles whose PSF width or flux errors stand out, `tileWarnings`).
 
     Raises
     ------
@@ -1090,7 +1208,7 @@ def stitchTiles(outDir="detector_run", mosaicName="detector_mosaic.fits",
     out = {k: np.full(shape, np.nan, np.float32) for k in ("data", "model", "var")}
     out["bad"] = np.zeros(shape, np.uint8)
     out["tile"] = np.full(shape, -1, np.int32)
-    cats, names, interiors = [], [], []
+    cats, names, interiors, fwhms = [], [], [], []
     for t, (f, h) in enumerate(zip(files, heads)):
         with fits.open(f) as hl:
             fx0, fy0 = h["X0"], h["Y0"]
@@ -1103,6 +1221,7 @@ def stitchTiles(outDir="detector_run", mosaicName="detector_mosaic.fits",
             out["bad"][dst] = hl["BAD"].data[src]
             out["tile"][dst] = t
             cat = Table(hl["CATALOG"].data)
+            fwhms.append(float(hl["CATALOG"].header.get("FWHM", np.nan)))
         names.append(h.get("TILE", os.path.basename(f)))
         interiors.append((ix0, iy0, ix1, iy1))
         cats.append(cat[np.asarray(cat["owned"], bool)])
@@ -1111,7 +1230,8 @@ def stitchTiles(outDir="detector_run", mosaicName="detector_mosaic.fits",
     catalog = vstack(cats, metadata_conflicts="silent") if cats else Table()
     if len(catalog):
         catalog["id"] = np.arange(len(catalog))
-    out.update(x0=gx0, y0=gy0, tiles=names, interiors=interiors, catalog=catalog)
+    warn = tileWarnings(cats, fwhms, names)
+    out.update(x0=gx0, y0=gy0, tiles=names, interiors=interiors, catalog=catalog, warnings=warn)
     hdr = fits.Header()
     hdr["X0"], hdr["Y0"] = gx0, gy0
     hdr["NTILES"] = len(files)
@@ -1128,6 +1248,9 @@ def stitchTiles(outDir="detector_run", mosaicName="detector_mosaic.fits",
               f"{len(catalog)} sources"
               + (f"; {nMissing} px not covered by any finished tile" if nMissing else "")
               + f"\n  {os.path.join(outDir, mosaicName)}\n  {os.path.join(outDir, catalogName)}")
+    if warn and verbose:
+        print(f"WARNING: {len(warn)} tile(s) stand out -- check their logs (logs/<tile>.log):\n  "
+              + "\n  ".join(warn))
     return out
 
 

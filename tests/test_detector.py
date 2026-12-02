@@ -275,6 +275,65 @@ class GridPsfsTestCase(unittest.TestCase):
         self.assertLess(kb[6, 6], kmid[6, 6])                       # nearer the wide one
 
 
+def _psfWithPedestal(sigma=1.7, pedestal=0.0, half=13):
+    u = np.arange(-half, half + 1)
+    r = np.hypot(*np.meshgrid(u, u))
+    k = np.exp(-0.5 * (r / sigma) ** 2) + pedestal
+    return k / k.sum()
+
+
+class DegenerateWingsTestCase(unittest.TestCase):
+    """A PSF model with a floor (pedestal) once gave a tile a 60 px FWHM via its Moffat tail."""
+
+    def testNormalKernelUnchanged(self):
+        u = np.arange(-13, 14)
+        k = (1 + (np.hypot(*np.meshgrid(u, u)) / 3.0) ** 2) ** -2.5
+        new, info = pipeline.L.extendKernelWithMoffat(k / k.sum())
+        self.assertNotIn("floor", info)
+        self.assertLess(info["tailFrac"], 0.05)
+        self.assertAlmostEqual(new.sum(), 1.0)
+
+    def testPedestalRemoved(self):
+        k = _psfWithPedestal(pedestal=3e-2)
+        new, info = pipeline.L.extendKernelWithMoffat(k)
+        self.assertIn("floor", info)
+        self.assertIn("a=60.0px", info["firstFit"])              # the old, degenerate fit
+        self.assertLess(info["tailFrac"], 0.05)
+        fw, core = det.kernelStats(new)
+        self.assertAlmostEqual(fw, det.kernelStats(_psfWithPedestal())[0], delta=0.6)
+        self.assertGreater(core, 0.95)
+
+    def testHopelessKernelRaises(self):
+        with self.assertRaises(RuntimeError):
+            pipeline.L.extendKernelWithMoffat(np.ones((27, 27)) / 27 ** 2)
+
+    def testGridOutlier(self):
+        ks = [(100.0 * j, 0.0, _psfWithPedestal(sigma=1.6 + 0.05 * j)) for j in range(5)]
+        u = np.arange(-40, 41)
+        bad = (1 + (np.hypot(*np.meshgrid(u, u)) / 60.0) ** 2) ** -1.05
+        bad[40, 40] += 2.0
+        ks.append((600.0, 0.0, bad / bad.sum()))                     # sharp core, huge flat tail
+        self.assertEqual(list(det.gridPsfOutliers(ks)), [5])
+        self.assertEqual(det.gridPsfOutliers(ks[:5]), {})
+        self.assertEqual(det.gridPsfOutliers(ks[:2]), {})            # too few to compare
+
+    def testTileWarnings(self):
+        from astropy.table import Table
+        rng = np.random.default_rng(3)
+        cats = []
+        for j in range(6):
+            mag = rng.uniform(16, 20, 200)
+            err = 0.01 * 10 ** (0.4 * (mag - 18)) * (4.0 if j == 2 else 1.0)
+            cats.append(Table(dict(psfMag=mag, psfMagErr=err, psfSnr=1.0857 / err * (4.0 if j == 2 else 1.0),
+                                   extended=np.zeros(200, bool))))
+        names = [f"t{j}" for j in range(6)]
+        w = det.tileWarnings(cats, [4.0, 4.1, 4.0, 60.1, 3.9, 4.2], names)
+        self.assertEqual(len(w), 2)
+        self.assertTrue(any(x.startswith("tile t3: PSF FWHM 60.1") for x in w))
+        self.assertTrue(any(x.startswith("tile t2: flux errors") for x in w))
+        self.assertEqual(det.tileWarnings(cats[:2], [4.0, 4.0], names[:2]), [])
+
+
 class DetectorPsfTestCase(unittest.TestCase):
     """fitTiles(detectorPsf=True): a grid of local PIFF PSFs from sampled tiles."""
 
@@ -372,6 +431,7 @@ class FitStitchTestCase(unittest.TestCase):
         self._fit()                                                 # everything done: no refits
         self.assertEqual(len(self.syn.calls), nCalls)
         m = det.stitchTiles(self.out, verbose=False)
+        self.assertEqual(m["warnings"], [])                         # no tile stands out
         np.testing.assert_allclose(m["data"], self.syn.data.astype(np.float32), rtol=1e-6)
         np.testing.assert_allclose(m["model"], self.syn.truth.astype(np.float32), rtol=1e-5, atol=1e-3)
         self.assertTrue(np.all(m["tile"] >= 0))

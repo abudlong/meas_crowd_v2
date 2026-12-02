@@ -87,7 +87,7 @@ Start of `runAdaptivePipeline`, once per cutout.
 | Grow the saturated mask | Pixels next to saturated ones are non-linear or carry spilled charge; they are excluded too | `satGrowPx` (2 px) |
 | Near-saturated cores | Optional: exclude pixels above a fraction of the saturation level and fit those stars from their wings | `nearSatFrac` (0 = off) |
 | Saturated-star zones | A band around each saturated blob (following its shape, so bleed trails stay narrow) where halo and spike speckle would otherwise become fake sources: other sources need S/N ≥ 10 there, and the residual check ignores the zones | `satZoneFwhm` (2), `satZoneScale` (1), `satZoneSnr` (10), `satZoneMinPx` (4) |
-| Extend the PSF wings | The visit PSF is a 41 px kernel; bright stars' wings reach further.  The kernel is extended to 81 px with a Moffat profile fitted to it and blended in between 12 and 16 px | `psfWingSize` (81), `psfExtBlend` (12, 16) |
+| Extend the PSF wings | The visit PSF is a 41 px kernel; bright stars' wings reach further.  The kernel is extended to 81 px with a Moffat profile fitted to it and blended in between 12 and 16 px.  A degenerate fit (core width a at its 60 px bound, or more than 20 % of the flux beyond the blend) means the kernel hardly falls off, e.g. a floor in the PSF model: the floor (median of the kernel's outermost ring) is subtracted and the fit repeated, else the PSF is kept unextended.  On LSSTCam r det 144 such a tail once gave a tile a 60 px FWHM, 1.3 mag too bright fluxes and inflated errors | `psfWingSize` (81), `psfExtBlend` (12, 16) |
 | Regularise the PSF | Outside 1.5 FWHM the kernel is rebuilt as a smooth, monotonically falling radial profile × a smoothed angular pattern: no holes or hot pixels, while ellipticity, lobes and spikes survive | `psfRegularize` (on), `psfRegCoreFwhm` (1.5), `psfRegSigma` (1 px) |
 | Initial background | `psfSource="refit"` only: subtract `session.bgImage` | `subtractInitialBg` (on) |
 | Gaia offset | A common shift between Gaia (through the WCS) and the image: the median offset of windowed centroids of ≥ 5 bright (S/N ≥ 20), unsaturated, isolated Gaia stars is applied to all Gaia positions | `fitGaiaOffset` (on) |
@@ -378,7 +378,9 @@ masked by design).
 costs a second pass per tile.  Instead, about 25 tiles spread over the detector out to its edges
 and corners (`sampleTiles`, `detectorPsfTiles`: a grid from the first to the last tile centre)
 are fitted the full way first, in parallel: a pass, their own PIFF PSF, another pass; they are
-final.  Their PIFF models (before the wing extension) are interpolated to every other tile's
+final.  A sampled PSF unlike the others (half-maximum FWHM more than 1.5 x the samples' median, or
+its flux within 2 FWHM more than 15 points below theirs: `gridPsfOutliers`) is left out of the grid
+and reported.  Their PIFF models (before the wing extension) are interpolated to every other tile's
 centre (`gridPsfs`: inverse-distance-squared mean of the `detectorPsfNeighbours` = 4 nearest),
 and each other tile starts from that PSF.  After its first pass it checks it
 (`psfFitQuality`, `psfRefitMaxChi2`): the joint-fit residual (without the bright-star terms)
@@ -429,7 +431,9 @@ margin give the same result as long as every source is fitted together with its 
    finished tiles are skipped on a restart, and a failing tile does not stop the others.
 3. `stitchTiles` copies each tile's interior into `detector_mosaic.fits` and merges the
    catalogues, keeping each source once: in the tile whose interior contains it (half-open
-   boundaries, column `owned`).
+   boundaries, column `owned`).  It then warns about tiles that stand out (`tileWarnings`): a PSF
+   FWHM more than 1.5 x the tiles' median, or point sources at S/N 30-300 whose `psfMagErr` is
+   more than 1.5 x the detector's median at their magnitude.
 
 ## Summary of the decision rules
 
