@@ -125,21 +125,23 @@ Then each iteration:
    fast C++ kernels); faint sources get smaller stamps.  Extended sources use the PSF broadened
    by their size.
 4. **Bright-star correction terms** (in every model, not just at the end): every star with
-   S/N ≥ `brightCorrSigma` = 100, and every saturated star, gets extra terms fitted to its
+   S/N ≥ `brightCorrSigma` = 400, and every saturated star, gets extra terms fitted to its
    residual within 4 FWHM: flux, position shift, size and ellipticity (PSF derivatives), radial
    rings with angular modes up to m = 4 (wing and halo structure), and narrow core terms (a
    central spike and thin rings at 0–4 px, possibly off-centre with modes up to m = 2) because
    bright stars' cores are sharper than the PSF.  These terms are part of the star's light.
-   With `brightCorrFlux` = `"psf"` (the default) only the PSF-shaped flux term is added to
-   `psfFlux`; `"total"` adds all the light of the correction image (the rings and core terms carry
-   light too, and the aperture flux always includes it).  `"shared"` is `"total"` where corrected
-   stars overlap too: each star's terms are fitted to the residual around it in turn, so the
-   light between two overlapping corrected stars can be split between their correction images in
-   many equally good ways, and `"total"` counts each star's arbitrary share (on LSSTCam z det 156,
-   2-7 % of corrected stars had |apMag − psfMag| > 0.1, mostly with a corrected neighbour).
-   `shareCorrections` pools their correction light and gives each pixel's sum to the stars in
-   proportion to their PSF models there; the model is unchanged, and isolated stars keep their
-   own image.  Saturated stars always use `"psf"`.  Saturated stars without a Gaia position get their position from the
+   With `brightCorrFlux` = `"total"` (the default) all the light of the correction image is added
+   to `psfFlux` (the rings and core terms carry light too, and the aperture flux always includes
+   it); `"psf"` adds only the PSF-shaped flux term (the original behaviour, which leaves
+   apMag − psfMag offset for corrected stars).  `"shared"` is `"total"`, but where corrected stars
+   overlap, `shareCorrections` pools their correction light and gives each pixel's sum to the
+   stars in proportion to their PSF models there (it made no measurable difference on LSSTCam).
+   A star whose own core is saturated (SAT pixels within max(2 px, 1 FWHM), `bcNSatCore`) always
+   uses `"psf"`: its terms are constrained only around the masked core, so their total light is an
+   extrapolation.  (Counting SAT pixels anywhere within the terms' 4 FWHM instead also caught
+   faint stars next to a saturated one, and left their shape-term light out of `psfFlux`: on
+   LSSTCam that made 2–8 % of the corrected stars miss apMag − psfMag by more than 0.1 mag.)
+   Saturated stars without a Gaia position get their position from the
    unsaturated wings.
 5. **Refine centroids.**  Gauss–Newton position steps from the PSF derivatives.  First
    iteration: all sources, up to 3 rounds with step caps 1.5, 0.8, 0.4 px; later: only the new
@@ -452,7 +454,7 @@ margin give the same result as long as every source is fitted together with its 
 | Gaia source position | at most 1.5 px from Gaia | `gaiaMaxDriftPx` |
 | Sources missing in the residual | excess N₊ − N₋ ≥ 2√(N₊+N₋) and ≥ 3 | `zSig`, `minExcess` |
 | Go deeper | false fraction (N₋+1)/N₊ ≤ 0.25 | `fdr` |
-| Bright-star correction terms | S/N ≥ 100 or saturated | `brightCorrSigma` |
+| Bright-star correction terms | S/N ≥ 400 or saturated | `brightCorrSigma` |
 | Halo fake | significance < 3 or similar at ≥ 3 of 7 control angles | `haloSimilarMin` |
 | Ring fake | not ≥ 5σ above the ring level and its 90°-rotated copies | `ringSnr` |
 | Split a pair | host S/N 20–100, residual peak ≥ 5σ at 0.5–1.5 FWHM, Δχ² ≥ 25 | `splitMinSnr`, `splitPeakSnr`, `splitDchi2` |

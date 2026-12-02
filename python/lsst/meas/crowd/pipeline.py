@@ -100,16 +100,19 @@ PIPELINE_DEFAULTS = dict(
                               #   and the PSF stars; the last pass redoes everything)
     brightCorrCache=True,     # keep each bright star's correction basis while it does not move
                               #   (same results, ~2-3x fewer basis builds per pass)
-    brightCorrSigma=100.0,   # ... for stars with amp*psfPeak/noise above this (or SAT)
+    brightCorrSigma=400.0,   # ... for stars with amp*psfPeak/noise above this (or SAT); 400 since
+    #   the LSSTCam six-band runs (100 corrected many stars that do not need it, and their
+    #   photometry steps at the threshold)
     brightCorrRadiusFwhm=4.0,
-    brightCorrFlux="psf",     # light of the correction terms counted in psfFlux: "psf" = only the
-    #   PSF-shaped flux term (the original behaviour); "total" = all the light of the correction
-    #   image (rings and core terms carry light too; the aperture flux always includes it, so with
-    #   "psf" apMag - psfMag is offset for corrected stars and psfFlux depends on how the fit splits
-    #   the light between the flux term and the rings); "shared" = like "total", but where
-    #   corrected stars overlap their correction light is pooled and shared out in proportion
-    #   to each star's PSF model (`shareCorrections`): their separate fits can split the light in
-    #   between arbitrarily, which "total" then counts.  Saturated stars always use "psf"
+    brightCorrFlux="total",   # light of the correction terms counted in psfFlux: "total" = all the
+    #   light of the correction image (rings and core terms carry light too, and the aperture flux
+    #   always includes it); "psf" = only the PSF-shaped flux term (the original behaviour: then
+    #   apMag - psfMag is offset for corrected stars and psfFlux depends on how the fit splits the
+    #   light between the flux term and the rings); "shared" = like "total", but where corrected
+    #   stars overlap their correction light is pooled and shared out in proportion to each
+    #   star's PSF model (`shareCorrections`; no measurable difference on LSSTCam).  Stars whose
+    #   own core is saturated (``nSatCore`` > 0) always use "psf": their terms are only
+    #   constrained around the masked core
     brightCorrRadial=True,   # ... plus radial-profile terms (core/wing shape mismatch)
     brightCoreRingsPx=(0.0, 1.0, 2.0, 3.0, 4.0),  # bright (unsaturated) stars also get NARROW
     brightCoreRingSigma=0.6,  #   radial terms (a central spike + thin rings at these radii [px],
