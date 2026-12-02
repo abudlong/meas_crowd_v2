@@ -2297,6 +2297,7 @@ def brightStarCorrections(exposure, S, fit, model, psfPeak, noise, fwhm, badBitm
                                nSat=int((sat[ys, xs] & ring).sum()),
                                flux=float(coef[0] * amps[j] * k), dfluxPct=float(100 * coef[0] * k),
                                fluxTotal=float(imgs[j].sum()),
+                               img=imgs[j].astype(np.float32), ys=ys, xs=xs,   # this star's own correction
                                dx=float(-coef[1] * k), dy=float(-coef[2] * k),
                                chi2Before=float(np.mean(r ** 2)), chi2After=float(np.mean(r2 ** 2)))
     return corr, info

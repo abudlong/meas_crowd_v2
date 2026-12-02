@@ -518,12 +518,17 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
         if cj is not None:
             own[cj["ys"], cj["xs"]] = fit["amps"][j] * cj["stamp"]
         # this source's light alone: residual + its own model (neighbours stay subtracted).
-        # A bright star's correction terms are part of its light too; they are not stored per
-        # star, so the correction light within its stamp is used (exact unless two corrected
-        # bright stars overlap)
+        # A bright star's correction terms are part of its light too: its own correction image
+        # (stored per star by brightStarCorrections), so overlapping corrected neighbours' light
+        # is not counted
         img = resid + own
         if j in corrected:
-            corrJ = corrAll * (own != 0)
+            d = corrected[j]
+            if "img" in d:                    # this star's own correction image (exact)
+                corrJ = np.zeros_like(data)
+                corrJ[d["ys"], d["xs"]] = d["img"]
+            else:                             # older runs: all correction light in its stamp
+                corrJ = corrAll * (own != 0)  #   (includes overlapping corrected neighbours')
             img = img + corrJ
             if starApCorr and cj is not None:
                 apc[j] = apcorr * starApertureCorrection(own, own + corrJ, xy[j, 0], xy[j, 1],
