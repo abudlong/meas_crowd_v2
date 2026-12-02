@@ -144,6 +144,18 @@ class LstsqSolverTestCase(unittest.TestCase):
 
 
 class BrightStarCorrectionsTestCase(unittest.TestCase):
+    def _assertInfoClose(self, got, want, rel, label):
+        """Compare two stars' correction tables: numbers, images and stamp slices."""
+        self.assertEqual(sorted(got), sorted(want), msg=label)
+        for k, v in want.items():
+            if isinstance(v, slice):
+                self.assertEqual(got[k], v, msg=f"{label} {k}")
+            elif isinstance(v, np.ndarray):
+                np.testing.assert_allclose(got[k], v, rtol=0, atol=rel * max(1.0, np.abs(v).max()),
+                                           err_msg=f"{label} {k}")
+            else:
+                self.assertAlmostEqual(got[k], v, delta=rel * max(1.0, abs(v)), msg=f"{label} {k}")
+
     def testSameAsOriginal(self):
         """Bright and saturated stars on a crowded tile: same correction image and table."""
         n, sigma, half = 200, 2.67, 40
@@ -180,6 +192,14 @@ class BrightStarCorrectionsTestCase(unittest.TestCase):
         for j in info:
             for k, v in infoRef[j].items():
                 self.assertAlmostEqual(info[j][k], v, delta=1e-7 * max(1.0, abs(v)), msg=f"{j} {k}")
+            # each star's own correction image: placed at its stamp, they add up to the correction
+            # image, and its sum is the star's total correction light
+            self.assertAlmostEqual(float(info[j]["img"].sum()), info[j]["fluxTotal"],
+                                   delta=1e-4 * max(1.0, abs(info[j]["fluxTotal"])), msg=f"{j} fluxTotal")
+        rebuilt = np.zeros_like(corr)
+        for d in info.values():
+            rebuilt[d["ys"], d["xs"]] += d["img"]
+        np.testing.assert_allclose(rebuilt, corr, rtol=0, atol=1e-5 * np.abs(corr).max())
 
         # the per-pass basis cache: a later call with other fluxes (same positions) reuses every
         # basis and gives what an uncached call gives
@@ -194,8 +214,7 @@ class BrightStarCorrectionsTestCase(unittest.TestCase):
         self.assertEqual(len(cache), nBuilt)                      # nothing rebuilt
         np.testing.assert_allclose(c1, c0, rtol=0, atol=1e-8 * np.abs(c0).max())
         for j in i0:
-            for k, v in i0[j].items():
-                self.assertAlmostEqual(i1[j][k], v, delta=1e-6 * max(1.0, abs(v)), msg=f"{j} {k}")
+            self._assertInfoClose(i1[j], i0[j], 1e-6, f"{j}")
         xyMoved = xy.copy()                                       # a moved star gets a new basis
         xyMoved[1] += 0.3
         pl.brightStarCorrections(exp, dict(xy=xyMoved), fit, fit["modelFull"], psfPeak, 20.0,
