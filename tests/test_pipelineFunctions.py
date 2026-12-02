@@ -139,6 +139,49 @@ class PsfKernelTestCase(unittest.TestCase):
         np.testing.assert_allclose(newk, modelk, atol=1e-12)
 
 
+class ShareCorrectionsTestCase(unittest.TestCase):
+    """brightCorrFlux="shared": overlapping corrected stars' light shared by their PSF models."""
+
+    def _setup(self, split):
+        yy, xx = np.mgrid[0:31, 0:31]
+        g = lambda x, y: np.exp(-0.5 * ((xx - x) ** 2 + (yy - y) ** 2) / 2.0 ** 2)  # noqa: E731
+        ys, xs = slice(0, 31), slice(0, 31)
+        stampA, stampB = g(13, 15) / g(13, 15).sum(), g(18, 15) / g(18, 15).sum()   # 5 px apart
+        comps = [dict(stamp=stampA, ys=ys, xs=xs), dict(stamp=stampB, ys=ys, xs=xs),
+                 dict(stamp=stampA, ys=slice(40, 71), xs=slice(40, 71))]       # an isolated star
+        fit = dict(comps=comps, amps=np.array([1000.0, 500.0, 800.0]))
+        halo = 30 * g(15.5, 15) / g(15.5, 15).sum()       # correction light between A and B
+        swap = split * g(15.5, 15)                        # an arbitrary split of it
+        own = 20 * stampA
+        bcorr = {0: dict(img=(0.6 * halo + swap).astype(np.float32), ys=ys, xs=xs, nSat=0),
+                 1: dict(img=(0.4 * halo - swap).astype(np.float32), ys=ys, xs=xs, nSat=0),
+                 2: dict(img=own.astype(np.float32), ys=comps[2]["ys"], xs=comps[2]["xs"], nSat=0)}
+        for d in bcorr.values():
+            d["fluxTotal"] = float(d["img"].sum())
+        return bcorr, fit, halo, own
+
+    def testIndependentOfTheSplit(self):
+        fluxes = []
+        for split in (0.0, 5.0, -8.0):
+            bcorr, fit, halo, own = self._setup(split)
+            self.assertEqual(pl.shareCorrections(bcorr, fit), 2)
+            # the total light is kept, and the isolated star is untouched
+            self.assertAlmostEqual(bcorr[0]["fluxTotal"] + bcorr[1]["fluxTotal"], halo.sum(), places=3)
+            np.testing.assert_allclose(bcorr[0]["img"] + bcorr[1]["img"], halo, atol=1e-5)
+            np.testing.assert_allclose(bcorr[2]["img"], own, atol=1e-6)
+            self.assertNotIn("imgFit", bcorr[2])
+            fluxes.append((bcorr[0]["fluxTotal"], bcorr[1]["fluxTotal"]))
+        np.testing.assert_allclose(fluxes, [fluxes[0]] * 3, rtol=1e-4)
+        self.assertGreater(fluxes[0][0], fluxes[0][1])     # the brighter star gets more
+
+    def testSaturatedStarsLeftOut(self):
+        bcorr, fit, _, _ = self._setup(5.0)
+        bcorr[1]["nSat"] = 4
+        before = bcorr[0]["img"].copy()
+        self.assertEqual(pl.shareCorrections(bcorr, fit), 0)   # no unsaturated pair overlaps
+        np.testing.assert_array_equal(bcorr[0]["img"], before)
+
+
 class BrightStarTermsTestCase(unittest.TestCase):
     def _star(self, offset):
         n, h, s0, F = 80, 25, 1.9, 2.2e6

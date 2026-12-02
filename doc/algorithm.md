@@ -132,7 +132,14 @@ Then each iteration:
    bright stars' cores are sharper than the PSF.  These terms are part of the star's light.
    With `brightCorrFlux` = `"psf"` (the default) only the PSF-shaped flux term is added to
    `psfFlux`; `"total"` adds all the light of the correction image (the rings and core terms carry
-   light too, and the aperture flux always includes it).  Saturated stars always use `"psf"`.  Saturated stars without a Gaia position get their position from the
+   light too, and the aperture flux always includes it).  `"shared"` is `"total"` where corrected
+   stars overlap too: each star's terms are fitted to the residual around it in turn, so the
+   light between two overlapping corrected stars can be split between their correction images in
+   many equally good ways, and `"total"` counts each star's arbitrary share (on LSSTCam z det 156,
+   2-7 % of corrected stars had |apMag − psfMag| > 0.1, mostly with a corrected neighbour).
+   `shareCorrections` pools their correction light and gives each pixel's sum to the stars in
+   proportion to their PSF models there; the model is unchanged, and isolated stars keep their
+   own image.  Saturated stars always use `"psf"`.  Saturated stars without a Gaia position get their position from the
    unsaturated wings.
 5. **Refine centroids.**  Gauss–Newton position steps from the PSF derivatives.  First
    iteration: all sources, up to 3 rounds with step caps 1.5, 0.8, 0.4 px; later: only the new

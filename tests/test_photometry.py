@@ -156,6 +156,12 @@ class MeasurePhotometryTestCase(unittest.TestCase):
         bright = t["psfSnr"] > 50
         self.assertLess(abs(np.median(t["apMinusPsf"][bright])), 0.01)
         np.testing.assert_allclose(t["psfMag"], 31.4 - 2.5 * np.log10(t["psfFlux"]))
+        # the aperture residual follows ap - PSF; no bright-star terms in this run
+        ok = bright & np.isfinite(t["apResidFrac"])
+        self.assertTrue(ok.any())
+        np.testing.assert_allclose(t["apMinusPsf"][ok], -2.5 * np.log10(1 + t["apResidFrac"][ok]), atol=0.02)
+        self.assertFalse(np.any(t["brightCorr"]))
+        self.assertTrue(np.all(np.isnan(t["bcFluxFrac"])))
 
     def testPhotoCalib(self):
         import fakeRun

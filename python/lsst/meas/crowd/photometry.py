@@ -480,8 +480,10 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
     table : `astropy.table.Table`
         ``id``, ``x``, ``y``, ``ra``, ``dec``, ``gaia``, ``gaiaIndex``, ``gaiaG``,
         ``extended``, ``inInterior``, ``psfFlux``, ``psfFluxErr``, ``psfSnr``, ``psfMag``,
-        ``psfMagErr``, ``apFlux``, ``apFluxErr``, ``apCoverage``, ``apMag``,
-        ``apMagErr``, ``apMinusPsf`` (and, with ``gaia``, the `compareWithGaia`
+        ``psfMagErr``, ``apFlux``, ``apFluxErr``, ``apCoverage``, ``apCorr``, ``apMag``,
+        ``apMagErr``, ``apMinusPsf``, ``apResidFrac``, ``brightCorr``, ``bcFluxFrac``,
+        ``bcShapeFrac``, ``bcApFrac``, ``bcChi2Before``, ``bcChi2After``, ``bcNSat`` (and, with
+        ``gaia``, the `compareWithGaia`
         columns); ``meta`` has the zero point and aperture settings.  The columns and their
         units are described in ``doc/catalog_columns.md``.
     """
@@ -510,6 +512,13 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
     ape = np.full(n, np.nan)
     cov = np.zeros(n)
     apc = np.full(n, apcorr)
+    # diagnostics: the fit residual inside the aperture (every source), and the bright-star terms
+    apResid = np.full(n, np.nan)
+    isBc = np.zeros(n, bool)
+    bcFrac, bcShapeFrac, bcApFrac = (np.full(n, np.nan) for _ in range(3))
+    bcChi2Before, bcChi2After = np.full(n, np.nan), np.full(n, np.nan)
+    bcNSat = np.zeros(n, np.int32)
+    ones = np.ones_like(var)
     corrected = res.get("brightCorr", {})
     corrAll = (res["modelFull"] - fit["modelFull"]) if corrected else None
     for j in range(n):
@@ -535,6 +544,21 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
                                                          radius, X0, Y0)
         fl, er, cv = apertureFlux(img, var, good, xy[j, 0], xy[j, 1], radius, X0, Y0)
         ap[j], ape[j], cov[j] = fl / apc[j], er / apc[j], cv
+        mod = apertureFlux(img - resid, var, good, xy[j, 0], xy[j, 1], radius, X0, Y0)[0]
+        if np.isfinite(mod) and mod > 0:
+            apResid[j] = (fl - mod) / mod
+        if j in corrected:
+            d = corrected[j]
+            isBc[j] = True
+            tot = float(d.get("fluxTotal", np.nan))
+            if flux[j] > 0:
+                bcFrac[j] = tot / flux[j]
+                bcShapeFrac[j] = (tot - d["flux"]) / flux[j]
+            if "img" in d and np.isfinite(tot) and tot != 0:
+                bcApFrac[j] = apertureFlux(corrJ, ones, np.ones_like(good), xy[j, 0], xy[j, 1],
+                                           radius, X0, Y0)[0] / tot
+            bcChi2Before[j], bcChi2After[j] = d.get("chi2Before", np.nan), d.get("chi2After", np.nan)
+            bcNSat[j] = d.get("nSat", 0)
     pm, pme = fluxToMag(flux, ferr, zp)
     am, ame = fluxToMag(ap, ape, zp)
     t = Table()
@@ -561,6 +585,10 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
     t["apCorr"] = apc
     t["apMag"], t["apMagErr"] = am, ame
     t["apMinusPsf"] = am - pm
+    t["apResidFrac"] = apResid
+    t["brightCorr"] = isBc
+    t["bcFluxFrac"], t["bcShapeFrac"], t["bcApFrac"] = bcFrac, bcShapeFrac, bcApFrac
+    t["bcChi2Before"], t["bcChi2After"], t["bcNSat"] = bcChi2Before, bcChi2After, bcNSat
     t.meta.update(zeroPoint=zp, zeroPointSource=how, apertureRadiusPx=radius,
                   apertureCorrection=apcorr, fwhmPx=fwhm)
     if verbose:

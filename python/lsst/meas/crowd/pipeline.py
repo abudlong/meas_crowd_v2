@@ -106,7 +106,10 @@ PIPELINE_DEFAULTS = dict(
     #   PSF-shaped flux term (the original behaviour); "total" = all the light of the correction
     #   image (rings and core terms carry light too; the aperture flux always includes it, so with
     #   "psf" apMag - psfMag is offset for corrected stars and psfFlux depends on how the fit splits
-    #   the light between the flux term and the rings).  Saturated stars always use "psf"
+    #   the light between the flux term and the rings); "shared" = like "total", but where
+    #   corrected stars overlap their correction light is pooled and shared out in proportion
+    #   to each star's PSF model (`shareCorrections`): their separate fits can split the light in
+    #   between arbitrarily, which "total" then counts.  Saturated stars always use "psf"
     brightCorrRadial=True,   # ... plus radial-profile terms (core/wing shape mismatch)
     brightCoreRingsPx=(0.0, 1.0, 2.0, 3.0, 4.0),  # bright (unsaturated) stars also get NARROW
     brightCoreRingSigma=0.6,  #   radial terms (a central spike + thin rings at these radii [px],
@@ -2172,6 +2175,71 @@ def _zoneFlags(xy, zoneMask, X0, Y0):
     return zoneMask[iy, ix]
 
 
+def shareCorrections(bcorr, fit):
+    """Share the correction light of overlapping corrected stars out by their PSF models.
+
+    Each corrected star's terms are fitted to the residual around it, one star after another, so
+    where two corrected stars overlap the light between them can be split between their
+    correction images in many ways that fit the image equally well -- one star's rings positive,
+    the other's negative.  ``brightCorrFlux = "total"`` counts each star's share in its
+    ``psfFlux``, so an arbitrary split becomes a flux error (the aperture, which sees the image,
+    disagrees).  Here the correction images of the unsaturated corrected stars are summed and
+    every pixel's sum is given to the stars in proportion to their PSF models there
+    (``amp * stamp``).  The total correction light, and so the model, is unchanged; a star with
+    no corrected star overlapping keeps its own image exactly.
+
+    Parameters
+    ----------
+    bcorr : `dict` [`int`, `dict`]
+        `brightStarCorrections`' info, updated in place: ``img`` and ``fluxTotal`` become the
+        shared image and its sum; the fitted ones are kept as ``imgFit`` and ``fluxTotalFit``.
+    fit : `dict`
+        The joint fit (``comps``, ``amps``) the corrections belong to.
+
+    Returns
+    -------
+    nShared : `int`
+        Number of stars whose image changed (they overlap another corrected star).
+    """
+    comps, amps = fit["comps"], fit["amps"]
+    js = []
+    for j, d in bcorr.items():
+        c = comps[j] if j < len(comps) else None
+        if ("img" in d and not d.get("nSat", 0) and c is not None
+                and c["stamp"].shape == d["img"].shape and amps[j] > 0):
+            js.append(j)
+    if len(js) < 2:
+        return 0
+    y0 = min(bcorr[j]["ys"].start for j in js)
+    x0 = min(bcorr[j]["xs"].start for j in js)
+    y1 = max(bcorr[j]["ys"].stop for j in js)
+    x1 = max(bcorr[j]["xs"].stop for j in js)
+    C = np.zeros((y1 - y0, x1 - x0))
+    W = np.zeros_like(C)
+    N = np.zeros(C.shape, np.int32)
+    loc = {}
+    for j in js:
+        d = bcorr[j]
+        sl = (slice(d["ys"].start - y0, d["ys"].stop - y0), slice(d["xs"].start - x0, d["xs"].stop - x0))
+        loc[j] = sl
+        C[sl] += d["img"]
+        W[sl] += np.clip(amps[j] * comps[j]["stamp"], 0.0, None)
+        N[sl] += 1
+    n = 0
+    for j in js:
+        d, sl = bcorr[j], loc[j]
+        if not np.any(N[sl] > 1):
+            continue                                   # no corrected star overlaps: unchanged
+        Pj = np.clip(amps[j] * comps[j]["stamp"], 0.0, None)
+        new = np.where(N[sl] > 1, np.divide(C[sl] * Pj, W[sl], out=np.zeros_like(Pj), where=W[sl] > 0),
+                       d["img"])
+        d["imgFit"], d["fluxTotalFit"] = d["img"], d["fluxTotal"]
+        d["img"] = new.astype(np.float32)
+        d["fluxTotal"] = float(new.sum())
+        n += 1
+    return n
+
+
 def brightStarCorrections(exposure, S, fit, model, psfPeak, noise, fwhm, badBitmask,
                           sigmaMin=100.0, radiusFwhm=4.0, sweeps=2, radial=True,
                           zones=None, haloModes=0, brightModes=0, coreRings=(),
@@ -3579,9 +3647,15 @@ def runInnerAdaptive(exposure, psf, badBitmask, S, P, outerIdx=0, thresholdStart
                              prevAmp=np.full(len(S["xy"]), np.nan))
     finalMissing = bool(ca.isMissing(diag, target, P["zSig"], P["minExcess"])[0]) if diag else True
     ampsOut = np.array([]) if fit is None else fit["amps"].copy()
-    if P["brightCorrFlux"] not in ("psf", "total"):
-        raise ValueError(f"brightCorrFlux must be 'psf' or 'total', not {P['brightCorrFlux']!r}")
-    fluxKey = "fluxTotal" if P["brightCorrFlux"] == "total" else "flux"
+    if P["brightCorrFlux"] not in ("psf", "total", "shared"):
+        raise ValueError("brightCorrFlux must be 'psf', 'total' or 'shared', not "
+                         f"{P['brightCorrFlux']!r}")
+    if P["brightCorrFlux"] == "shared" and fit is not None:
+        nShared = shareCorrections(bcorr, fit)
+        if nShared:
+            print(f"  bright-star corrections: the light of {nShared} overlapping corrected "
+                  f"star(s) shared out by their PSF models")
+    fluxKey = "flux" if P["brightCorrFlux"] == "psf" else "fluxTotal"
     for j, d in bcorr.items():
         if j < len(ampsOut):
             # saturated stars: the correction is constrained only around the masked core, so its

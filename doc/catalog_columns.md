@@ -70,6 +70,13 @@ exposure has a WCS (always for a `visit_image`).
 | `apFluxErr` | float | image units (nJy) | 1σ error of `apFlux` from the variance plane (aperture-corrected) |
 | `apCoverage` | float | 0–1 | Fraction of the aperture area on good (unmasked, finite) pixels; < 1 near masks and edges, where `apFlux` is less reliable |
 | `apCorr` | float | – | Aperture correction used for this source (`apFlux` = aperture sum / `apCorr`): the PSF's (`APCORR`) for most sources; for a star with bright-star correction terms, the PSF's times `starApertureCorrection` (its own profile, PSF + correction, out to the correction radius), since its light outside the aperture differs from the PSF's |
+| `apResidFrac` | float | – | The fit residual inside the aperture as a fraction of the source's model there: (data − model) / model, neighbours subtracted.  `apMinusPsf` of a well-fitted source follows it closely (≈ −1.0857 × `apResidFrac`); NaN without model light in the aperture |
+| `brightCorr` | bool | – | The source has bright-star correction terms (`brightCorrSigma`) |
+| `bcFluxFrac` | float | – | Bright-star terms: the correction image's flux as a fraction of `psfFlux` (counted in `psfFlux` with `brightCorrFlux` = "total"); NaN without terms |
+| `bcShapeFrac` | float | – | The part of `bcFluxFrac` not in the PSF-shaped term (rings, core and shift terms) |
+| `bcApFrac` | float | – | Fraction of the correction image's flux inside the aperture (the rest is what `apCorr` restores) |
+| `bcChi2Before`, `bcChi2After` | float | – | Mean squared normalised residual in the terms' fit region before and after the terms |
+| `bcNSat` | int | – | Saturated pixels within the terms' radius |
 | `apMag`, `apMagErr` | float | mag (AB), mag | Magnitude of `apFlux` and its error |
 | `apMinusPsf` | float | mag | `apMag − psfMag`; ≈ 0 for well-fitted point sources, < 0 for extended sources or a PSF that is too narrow |
 
