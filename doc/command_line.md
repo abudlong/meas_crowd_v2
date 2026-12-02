@@ -254,6 +254,39 @@ residual/σ per tile, the sources only one run has, zooms on the saturated stars
 density against distance from them (fake sources on rings, spikes and halos show as an excess).  A resubmission clears `$OUT/timing/`, so the log then times the resubmitted run
 only (tiles already on disk are skipped and take no time).
 
+## Any set of visits and detectors
+
+`examples/usdf_runs.sh` fits any list of (visit, detector) pairs in one submission, sharing a core
+budget between them.  Give the runs on the command line as `VISIT:DET`, `VISIT:DET,DET,...` or
+`VISIT:all` (every detector with a `visit_image`, from the Butler), and/or in a file with one
+`VISIT DETECTOR` per line (`-f runs.txt`; `#` starts a comment):
+
+```bash
+OUT=/sdf/data/rubin/user/$USER/crowd/det116 PKG=$PWD bash examples/usdf_runs.sh 2025071900127:116 2025071900175:116
+OUT=... PKG=$PWD bash examples/usdf_runs.sh -f runs.txt 2025062100433:144
+DRY_RUN=1 OUT=... PKG=$PWD bash examples/usdf_runs.sh ...      # print the plan, submit nothing
+```
+
+Each run gets `PER_RUN` one-CPU fit tasks, by default `min(110, CORES / number of runs)`.  Two
+runs at `CORES=1000` get 110 tasks each (one tile per task, 220 cores); 189 runs get 5 each (945
+cores).  At most `CORES` fit tasks run at once.  The run list goes to `$OUT/runs.txt`, the results
+to `$OUT/visit<VISIT>_det<DDD>/` (same files as a single-detector run, with the logs in its
+`logs/`), and a stitch + plot task per run follows the fits.  Submitting the same command again
+fits only the missing tiles.
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `OUT` | output directory (required) | |
+| `CORES` | most fit tasks (1 CPU each) running at once; sets `PER_RUN` | 1000 |
+| `PER_RUN` | fit tasks per run, to override the share | `min(110, CORES / runs)` |
+| `MEM`, `TIME` | memory and time limit per fit task | `16G`; 1 h per 3 tiles of a task, at least 2 h |
+| `CONFIG`, `PLOTS` | as for one detector | `stellar`, `sample` |
+| `REPO`, `COLL` | Butler repository and collection | `dp2_prep`, `LSSTCam/runs/DRP/DP2` |
+| `PKG`, `STACK` | your meas_crowd checkout; the `loadLSST.bash` it was built with | `$HOME/meas_crowd`, `w_latest` |
+| `PARTITION`, `ACCOUNT` | Slurm partition and account | `milano`, `rubin:developers` |
+| `CHUNK` | most tasks per job array | the cluster's `MaxArraySize` − 1 |
+| `DRY_RUN` | `1` prints the sbatch commands without submitting | 0 |
+
 ## Comparing settings across the detector
 
 Before changing the settings of a whole-detector run, compare old and new settings on tiles

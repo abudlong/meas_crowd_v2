@@ -184,6 +184,7 @@ in DS9) and ``detector_catalog.fits`` (every source once).  ``doc/command_line.m
 a run at USDF step by step::
 
     VISIT=2025062100433 DETECTOR=144 bash examples/usdf_detector_array.sh   # Slurm array + stitch
+    OUT=$OUT bash examples/usdf_runs.sh 2025071900127:116 2025071900175:116  # any visit/detector list
 
     # or step by step (--region limits a test run to a few tiles)
     python bin.src/crowdDetector.py fit 2025062100433 144 --out $OUT --region 1000 1800 1000 1800
