@@ -69,6 +69,7 @@ exposure has a WCS (always for a `visit_image`).
 | `apFlux` | float | image units (nJy) | Aperture flux on the image with all **other** sources' models subtracted, in a circle of radius `APRAD` (1.5 FWHM), corrected to total with the PSF's curve of growth (`APCORR`) |
 | `apFluxErr` | float | image units (nJy) | 1σ error of `apFlux` from the variance plane (aperture-corrected) |
 | `apCoverage` | float | 0–1 | Fraction of the aperture area on good (unmasked, finite) pixels; < 1 near masks and edges, where `apFlux` is less reliable |
+| `apCorr` | float | – | Aperture correction used for this source (`apFlux` = aperture sum / `apCorr`): the PSF's (`APCORR`) for most sources; for a star with bright-star correction terms, the PSF's times `starApertureCorrection` (its own profile, PSF + correction, out to the correction radius), since its light outside the aperture differs from the PSF's |
 | `apMag`, `apMagErr` | float | mag (AB), mag | Magnitude of `apFlux` and its error |
 | `apMinusPsf` | float | mag | `apMag − psfMag`; ≈ 0 for well-fitted point sources, < 0 for extended sources or a PSF that is too narrow |
 

@@ -153,6 +153,47 @@ def apertureCorrection(kernel, radius):
     return float(np.sum(f * k) / k.sum())
 
 
+def starApertureCorrection(psfModel, starModel, x, y, radius, x0=0, y0=0, limits=(0.5, 1.5)):
+    """Return how a star's own profile changes the PSF aperture correction.
+
+    The aperture correction (`apertureCorrection`) assumes every star has the PSF's profile.  A
+    bright star with correction terms does not (that is why it has them): its light within the
+    aperture is a different fraction of its total.  This returns
+    ``(aperture / total of starModel) / (aperture / total of psfModel)``, both measured the same
+    way on the same pixels, so the stamp size and pixelisation cancel: multiply the PSF aperture
+    correction by it.
+
+    Parameters
+    ----------
+    psfModel : `numpy.ndarray`
+        The star's PSF model alone (its amplitude times its PSF stamp), zero elsewhere.
+    starModel : `numpy.ndarray`
+        Its PSF model plus its correction image.
+    x, y : `float`
+        Centre in parent pixel coordinates.
+    radius : `float`
+        Aperture radius [px].
+    x0, y0 : `int`, optional
+        Parent pixel coordinates of ``[0, 0]``.
+    limits : `tuple` [`float`, `float`], optional
+        A ratio outside this range is not trusted: 1 is returned.
+
+    Returns
+    -------
+    ratio : `float`
+        The factor for the aperture correction (1 = the PSF's).
+    """
+    allGood = np.ones(psfModel.shape, bool)
+    ones = np.ones(psfModel.shape)
+    tP, tS = float(np.sum(psfModel)), float(np.sum(starModel))
+    fP = apertureFlux(psfModel, ones, allGood, x, y, radius, x0, y0)[0]
+    fS = apertureFlux(starModel, ones, allGood, x, y, radius, x0, y0)[0]
+    if not (np.isfinite(fP) and np.isfinite(fS) and tP > 0 and tS > 0 and fP > 0 and fS > 0):
+        return 1.0
+    ratio = (fS / tS) / (fP / tP)
+    return float(ratio) if limits[0] < ratio < limits[1] else 1.0
+
+
 def fisherFluxErrors(comps, variance, good, n=None):
     """Return the 1-sigma errors of jointly fitted amplitudes.
 
@@ -409,7 +450,7 @@ def fitsMeta(meta):
 
 
 def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=None,
-                      gaiaMatchPx=1.0):
+                      gaiaMatchPx=1.0, starApCorr=True):
     """Measure PSF and aperture magnitudes of a run's sources.
 
     Parameters
@@ -428,6 +469,11 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
         leaves the columns out.
     gaiaMatchPx : `float`, optional
         Gaia match radius for sources that did not start from a Gaia position [px].
+    starApCorr : `bool`, optional
+        For stars with bright-star correction terms, correct the aperture flux to total with the
+        star's own profile (PSF + correction) instead of the PSF's (`starApertureCorrection`).
+        Their profile differs from the PSF out to the correction radius, so the PSF's correction
+        does not restore their light outside the aperture.  False = the PSF's, for every star.
 
     Returns
     -------
@@ -463,6 +509,9 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
     ap = np.full(n, np.nan)
     ape = np.full(n, np.nan)
     cov = np.zeros(n)
+    apc = np.full(n, apcorr)
+    corrected = res.get("brightCorr", {})
+    corrAll = (res["modelFull"] - fit["modelFull"]) if corrected else None
     for j in range(n):
         cj = fit["comps"][j]
         own = np.zeros_like(data)
@@ -473,10 +522,14 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
         # star, so the correction light within its stamp is used (exact unless two corrected
         # bright stars overlap)
         img = resid + own
-        if j in res.get("brightCorr", {}):
-            img = img + (res["modelFull"] - fit["modelFull"]) * (own != 0)
+        if j in corrected:
+            corrJ = corrAll * (own != 0)
+            img = img + corrJ
+            if starApCorr and cj is not None:
+                apc[j] = apcorr * starApertureCorrection(own, own + corrJ, xy[j, 0], xy[j, 1],
+                                                         radius, X0, Y0)
         fl, er, cv = apertureFlux(img, var, good, xy[j, 0], xy[j, 1], radius, X0, Y0)
-        ap[j], ape[j], cov[j] = fl / apcorr, er / apcorr, cv
+        ap[j], ape[j], cov[j] = fl / apc[j], er / apc[j], cv
     pm, pme = fluxToMag(flux, ferr, zp)
     am, ame = fluxToMag(ap, ape, zp)
     t = Table()
@@ -500,6 +553,7 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
         t["psfSnr"] = np.where(ferr > 0, flux / ferr, 0.0)
     t["psfMag"], t["psfMagErr"] = pm, pme
     t["apFlux"], t["apFluxErr"], t["apCoverage"] = ap, ape, cov
+    t["apCorr"] = apc
     t["apMag"], t["apMagErr"] = am, ame
     t["apMinusPsf"] = am - pm
     t.meta.update(zeroPoint=zp, zeroPointSource=how, apertureRadiusPx=radius,
