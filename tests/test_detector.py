@@ -596,6 +596,176 @@ class FitStitchTestCase(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.out, "detector_view.png")))
 
 
+class PsfFallbackCheckTestCase(unittest.TestCase):
+    """`psfFallbackCheck` on photometry like that of good tiles and of tiles whose PSF failed."""
+
+    def _phot(self, apMinusPsf, fwhm, n=200, seed=0):
+        from astropy.table import Table
+        rng = np.random.default_rng(seed)
+        t = Table(dict(apMinusPsf=apMinusPsf + 0.02 * rng.standard_normal(n),
+                       psfSnr=rng.uniform(5, 500, n), apCoverage=np.ones(n),
+                       extended=np.zeros(n, bool)))
+        t.meta["fwhmPx"] = fwhm
+        return t
+
+    def testGoodTilesPass(self):
+        for ap, fwhm, visit in ((-0.003, 6.6, 6.41), (0.001, 5.9, 5.8), (-0.016, 6.41, 6.41)):
+            failed, why, score = det.psfFallbackCheck(self._phot(ap, fwhm), visit)
+            self.assertFalse(failed, (ap, fwhm))
+            self.assertEqual(why, "")
+            self.assertLess(score, 1.0)
+
+    def testFailedPsfsAreCaught(self):
+        # the failed tiles of visit 2025071900127/175, detector 116 (ap - PSF, FWHM, visit FWHM)
+        for ap, fwhm, visit in ((-4.909, 17.41, 6.41), (-1.639, 9.32, 6.41), (-1.426, 9.33, 5.82),
+                                (-1.519, 9.16, 5.82), (-1.219, 8.20, 5.82), (-1.767, 9.48, 5.82)):
+            failed, why, score = det.psfFallbackCheck(self._phot(ap, fwhm), visit)
+            self.assertTrue(failed, (ap, fwhm))
+            self.assertIn("ap - PSF", why)
+            self.assertIn("FWHM", why)
+            self.assertGreater(score, 1.0)
+        # FWHM within 1.3 x the visit's, but the PSF still misses half a magnitude of light
+        failed, why, _ = det.psfFallbackCheck(self._phot(-0.506, 7.02), 5.9)
+        self.assertTrue(failed)
+        self.assertEqual(why, "ap - PSF -0.51 mag")
+
+    def testFwhmAlone(self):
+        failed, why, _ = det.psfFallbackCheck(self._phot(0.0, 9.0), 6.0)
+        self.assertTrue(failed)
+        self.assertIn("FWHM 9.0 px", why)
+        failed, _, _ = det.psfFallbackCheck(self._phot(0.0, 9.0), float("nan"))   # no visit FWHM
+        self.assertFalse(failed)
+
+    def testTooFewStarsSkipsApMinusPsf(self):
+        t = self._phot(-2.0, 6.0, n=4)
+        t["psfSnr"] = 100.0
+        failed, _, _ = det.psfFallbackCheck(t, 6.0)                  # 4 stars: no median
+        self.assertFalse(failed)
+
+    def testLimits(self):
+        t = self._phot(-0.15, 6.0)
+        self.assertTrue(det.psfFallbackCheck(t, 6.0)[0])
+        self.assertFalse(det.psfFallbackCheck(t, 6.0, maxApPsf=0.3)[0])
+
+
+class PsfFallbackFitTestCase(unittest.TestCase):
+    """`fitTiles` refits a tile with the visit PSF when its own PSF fails the check."""
+
+    BAD = "x0200_y0167_200x166"
+
+    def setUp(self):
+        self.syn = _Synthetic()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = self.tmp.name
+        self.patches = [mock.patch.object(session, "prepareSession", self.syn.prepareSession),
+                        mock.patch.object(session, "makeConfig", lambda *a, **k: {}),
+                        mock.patch.object(gaiaCatalog, "attachGaia", lambda *a, **k: None),
+                        mock.patch.object(pipeline, "runSessionGaia", self._run)]
+        for p in self.patches:
+            p.start()
+        self.badAlways = False
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+        plt.close("all")
+
+    def _run(self, sess, cfg, names=None, **kw):
+        """The synthetic fit; tile BAD's own PSF fails (its stars' ap - PSF is -1.5 mag)."""
+        from lsst.meas.crowd.photometry import measurePhotometry
+        runs = self.syn.runSessionGaia(sess, cfg, names=names, **kw)
+        if names[0] == self.BAD and (self.badAlways or kw.get("refitPsf") is not False):
+            run = runs[names[0]]
+            with contextlib.redirect_stdout(io.StringIO()):
+                t = measurePhotometry(run, verbose=False)
+            t["apMinusPsf"] = np.asarray(t["apMinusPsf"], float) - 1.5
+            run.photometry = t
+        return runs
+
+    def _fit(self, **kw):
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            files = det.fitTiles(1, 2, outDir=self.out, tile=200, pad=20,
+                                 visitImage=self.syn.visitImage, **kw)
+        return files, log.getvalue()
+
+    def _headers(self):
+        from astropy.io import fits
+        return {os.path.basename(f)[5:-5]: fits.getheader(f, 0)
+                for f in sorted(os.listdir(self.out)) if f.startswith("tile_")
+                for f in [os.path.join(self.out, f)]}
+
+    def testFailedTileRefittedWithVisitPsf(self):
+        files, log = self._fit()
+        self.assertEqual(len(files), 9)                              # no tile lost
+        self.assertEqual(self.syn.calls.count(self.BAD), 2)          # fitted twice ...
+        self.assertEqual(len(self.syn.calls), 10)                    # ... and every other tile once
+        second = [k for n, k in zip(self.syn.calls, self.syn.kws) if n == self.BAD][1]
+        self.assertIs(second["refitPsf"], False)                     # the second fit: the visit PSF
+        self.assertIn("its own PSF failed the check (ap - PSF -1.50 mag)", log)
+        self.assertIn("keeping the visit PSF fit", log)
+        h = self._headers()
+        self.assertEqual(h[self.BAD]["PSFMODE"], "visit")
+        self.assertIn("ap - PSF", h[self.BAD]["PSFFAIL"])
+        for name, hd in h.items():
+            if name != self.BAD:
+                self.assertEqual(hd["PSFMODE"], "tile")
+                self.assertNotIn("PSFFAIL", hd)
+        from astropy.table import Table                               # the kept catalogue: visit PSF
+        t = Table.read(os.path.join(self.out, f"tile_{self.BAD}.fits"), hdu="CATALOG")
+        ok = np.asarray(t["psfSnr"]) > 20
+        self.assertLess(abs(np.median(np.asarray(t["apMinusPsf"])[ok])), 0.1)
+
+    def testBetterFitKeptWhenBothFail(self):
+        self.badAlways = True                                        # the visit PSF fails as well
+        files, log = self._fit()
+        self.assertEqual(len(files), 9)
+        self.assertEqual(self.syn.calls.count(self.BAD), 2)
+        self.assertIn("visit PSF also fails", log)
+        h = self._headers()[self.BAD]
+        self.assertEqual(h["PSFMODE"], "tile")                       # not better: the first fit kept
+        self.assertIn("ap - PSF", h["PSFFAIL"])
+
+    def testVisitRefitErrorKeepsFirstFit(self):
+        good = self._run
+
+        def flaky(sess, cfg, names=None, **kw):
+            if names[0] == self.BAD and kw.get("refitPsf") is False:
+                raise RuntimeError("boom")
+            return good(sess, cfg, names=names, **kw)
+
+        with mock.patch.object(pipeline, "runSessionGaia", flaky):
+            files, log = self._fit()
+        self.assertEqual(len(files), 9)                              # the first fit is still written
+        self.assertIn("visit-PSF refit failed (RuntimeError: boom) -- keeping the first fit", log)
+        self.assertEqual(self._headers()[self.BAD]["PSFMODE"], "tile")
+
+    def testOff(self):
+        files, _ = self._fit(psfFallback=False)
+        self.assertEqual(len(files), 9)
+        self.assertEqual(len(self.syn.calls), 9)
+        self.assertNotIn("PSFMODE", self._headers()[self.BAD])
+
+    def testNoCheckWithoutPsfRefit(self):
+        files, _ = self._fit(refitPsf=False)                         # already the visit PSF
+        self.assertEqual(len(self.syn.calls), 9)
+        self.assertNotIn("PSFMODE", self._headers()[self.BAD])
+
+    def testCheckErrorStillWritesTiles(self):
+        """The check cannot run (e.g. a session without a PSF): every tile is still written."""
+        with mock.patch.object(det, "_visitFwhm", side_effect=AttributeError("no psf")):
+            files, log = self._fit()
+        self.assertEqual(len(files), 9)
+        self.assertEqual(len(self.syn.calls), 9)                     # no refit without a check
+        self.assertIn("PSF check skipped (AttributeError: no psf)", log)
+
+    def testSessionWithoutPsf(self):
+        """The visit FWHM comes from the tile's cutout, so a session without ``psf`` works."""
+        files, log = self._fit()
+        self.assertEqual(len(files), 9)
+        self.assertNotIn("PSF check skipped", log)
+
+
 class CpuLimitTestCase(unittest.TestCase):
     """availableCpus honours container CPU quotas, which do not hide the node's cores."""
 

@@ -1075,11 +1075,15 @@ def _fitTile(name):
         psfMeta = {}
         fb = _TILE.get("psfFallback")
         refits = dict(cfg, **kw).get("refitPsf", "piff")
+        failed = False
         if fb and refits:
-            from .fitLib import _fwhm
-            fwhmVisit = _fwhm(sess.psf, sess.jobs[name]["interior"].getCenter())
-            failed, why, score = psfFallbackCheck(phot, fwhmVisit, **fb)
-            psfMeta = dict(psfMode="tile")
+            try:                                 # the check must never cost the tile its file
+                fwhmVisit = _visitFwhm(sess, name)
+                failed, why, score = psfFallbackCheck(phot, fwhmVisit, **fb)
+                psfMeta = dict(psfMode="tile")
+            except Exception as e:
+                print(f"######## tile {name}: PSF check skipped ({type(e).__name__}: {e})")
+                failed = False
             if failed:
                 print(f"######## tile {name}: its own PSF failed the check ({why}) -- refitting "
                       f"it with the visit PSF (FWHM {fwhmVisit:.2f} px)")
@@ -1090,7 +1094,7 @@ def _fitTile(name):
                     failed2, why2, score2 = psfFallbackCheck(phot2, fwhmVisit, **fb)
                     keep2 = (not failed2) or score2 < score
                     print(f"######## tile {name}: visit PSF "
-                          + (f"passes the check" if not failed2 else f"also fails ({why2})")
+                          + ("passes the check" if not failed2 else f"also fails ({why2})")
                           + f" -> keeping the {'visit' if keep2 else 'own'} PSF fit")
                     if keep2:
                         run, phot, note = run2, phot2, f"own PSF failed ({why}), visit PSF kept"
@@ -1126,6 +1130,25 @@ def _fitTile(name):
         sess.jobs.pop(name, None)                # free the cutout
     _TILE["lastNote"], _TILE["lastKernel"] = note, kernel
     return nIn
+
+
+def _visitFwhm(sess, name):
+    """Return the FWHM [px] of the visit's PSF at a tile's centre.
+
+    The PSF is that of the tile's cutout of the visit image, else the session's; NaN when neither
+    has one.
+    """
+    from .fitLib import _fwhm
+    job = sess.jobs[name]
+    psf = None
+    raw = job.get("raw")
+    if raw is not None and hasattr(raw, "getPsf"):
+        psf = raw.getPsf()
+    if psf is None:
+        psf = getattr(sess, "psf", None)
+    if psf is None:
+        return float("nan")
+    return float(_fwhm(psf, job["interior"].getCenter()))
 
 
 def psfFallbackCheck(phot, fwhmVisit, maxApPsf=0.1, maxFwhmRatio=1.3, minSnr=20.0):
