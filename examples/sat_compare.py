@@ -97,7 +97,7 @@ def main(argv=None):
                            if glob.glob(os.path.join(d, "tile_*.fits")))
     if not dirs:
         sys.exit(f"no tile_*.fits under {args.paths}")
-    order = ["base", "nearsat07", "nearsat05", "grow4", "wingsfar", "nowings"]
+    order = ["base", "nearsat07", "nearsat05", "grow4", "extfar", "extnear", "wingsfar", "nowings"]
     dirs.sort(key=lambda d: (order.index(os.path.basename(d)) if os.path.basename(d) in order else 99, d))
 
     head = "".join(f"  G {lo:g}-{hi:g}".ljust(16) for lo, hi in G_BINS)

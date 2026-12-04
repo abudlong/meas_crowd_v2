@@ -127,7 +127,19 @@ python examples/sat_compare.py $CF/det116_fallback_test/sat_tests_x1489_y0364   
 ```
 
 Variants (each one change to the run's `config.json`): `base`, `nearsat07`, `nearsat05`, `grow4`,
-`wingsfar`, `nowings`; `VARIANTS="base grow4"` picks some.
+`extfar`, `extnear` (and, when asked, `wingsfar`, `nowings`); `VARIANTS="base grow4"` picks some.
+
+## 7c. The same settings on a whole detector (hundreds of saturated stars)
+
+One full run per setting (each like a normal usdf_runs.sh run), linked with the finished run as `base`:
+
+```bash
+RUN=$CF/det116_fallback_test/visit2025071900175_det116 bash examples/sat_detector_tests.sh   # DRY_RUN=1 first
+```
+
+Default `VARIANTS="grow4 nearsat05 extfar"`.  When all are stitched, set `SAT_TEST_DIR` in the last
+section of `delta_mag_check.ipynb` to the printed comparison folder
+(`$CF/sat_compare_2025071900175_det116`) and run it.
 
 ## 8. Things that bit us
 

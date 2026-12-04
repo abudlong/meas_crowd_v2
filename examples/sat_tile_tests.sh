@@ -11,18 +11,25 @@
 #   nearsat07   pixels above 0.7 x the saturation level excluded too (non-linear near saturation)
 #   nearsat05   ... above 0.5 x
 #   grow4       4 px (instead of 2) around saturated pixels excluded
+#   extfar      the PSF model's own profile kept to 17-19.5 px, a fitted Moffat beyond (default 12-16)
+#   extnear     ... only to 8-12 px
 #   wingsfar    the measured wing profile replaces the PSF model's only beyond 3.5-5 FWHM
 #   nowings     no wing profile from the bright stars (the PSF model's own extended wings)
+# wingsfar / nowings change nothing when the wing measurement is rejected ("wings from stars:
+# Moffat fit degenerate ... wings NOT changed" in the log, as on det 116): then the extended
+# kernel always comes from psfExtBlend, which extfar / extnear vary instead (not run by default).
 # VARIANTS="base nearsat07" picks some; TEST= sets the output folder; DRY_RUN=1 prints only.
 set -euo pipefail
 RUN=${RUN:?set RUN=a finished run folder (visit..._det...)}
 TILE=${TILE:?set TILE=a tile name, e.g. x1489_y0364}
+TILE=${TILE#b\'}; TILE=${TILE%\'}                          # b'x1489_y0364_...' as printed from bytes
+[[ $TILE =~ ^x[0-9]+_y[0-9]+ ]] || { echo "TILE=$TILE is not a tile name like x1489_y0364 (from the tile list)" >&2; exit 1; }
 PKG=${PKG:-$HOME/meas_crowd}
 STACK=${STACK:-/sdf/group/rubin/sw/w_latest/loadLSST.bash}
 REPO=${REPO:-dp2_prep}
 COLL=${COLL:-LSSTCam/runs/DRP/DP2}
 TEST=${TEST:-$(dirname "$RUN")/sat_tests_${TILE%%_*}_$(echo "$TILE" | cut -d_ -f2)}
-VARIANTS=${VARIANTS:-"base nearsat07 nearsat05 grow4 wingsfar nowings"}
+VARIANTS=${VARIANTS:-"base nearsat07 nearsat05 grow4 extfar extnear"}
 DRY_RUN=${DRY_RUN:-0}
 
 [ -f "$RUN/config.json" ] || { echo "no $RUN/config.json" >&2; exit 1; }
@@ -43,7 +50,8 @@ base = json.load(open(src))
 if base.get("refitPsf") is False:
     print(f"note: {src} has refitPsf false (a manual visit-PSF refit?); config_original.json may be the run's")
 changes = dict(base={}, nearsat07=dict(nearSatFrac=0.7), nearsat05=dict(nearSatFrac=0.5),
-               grow4=dict(satGrowPx=4), wingsfar=dict(wingBlendFwhm=[3.5, 5.0]),
+               grow4=dict(satGrowPx=4), extfar=dict(psfExtBlend=[17.0, 19.5]),
+               extnear=dict(psfExtBlend=[8.0, 12.0]), wingsfar=dict(wingBlendFwhm=[3.5, 5.0]),
                nowings=dict(wingsFromStars=False))
 for v in variants:
     if v not in changes:
