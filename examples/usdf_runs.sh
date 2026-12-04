@@ -39,9 +39,12 @@
 # Array task i  ->  run line (i / PER_RUN + 1) of $OUT/runs.txt, share (i % PER_RUN) of its tiles.
 # Each run writes to $OUT/visit<VISIT>_det<DDD>/; one stitch + plot task per run follows once
 # every fit task has ended.  Running the same command again fits only the missing tiles.
+# A tile whose own PSF fails the fit's check is refitted with the visit PSF in the same task
+# (crowdDetector.py --no-psf-fallback turns that off); no tile needs to be reset by hand.
+# Follow the runs with:  python3 examples/check_runs.py $OUT
 set -euo pipefail
 
-usage() { sed -n '23,41p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '23,42p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 export OUT=${OUT:-}
 export PKG=${PKG:-$HOME/meas_crowd}
@@ -199,6 +202,7 @@ submitArrays() {
       printf '%q ' "${cmd[@]}" >&2; echo >&2; id="DRYRUN$start"
     else
       id=$("${cmd[@]}")
+      echo "$name $id $((first + start))" >> "$OUT/jobs/submitted.txt"   # read by check_runs.py
     fi
     ids="$ids:$id"
     start=$((start + m))
@@ -206,6 +210,8 @@ submitArrays() {
   echo "${ids#:}"
 }
 
+# job ids and task offsets of this submission, for examples/check_runs.py
+[ "$DRY_RUN" = 1 ] || echo "per_run $PER_RUN" > "$OUT/jobs/submitted.txt"
 FIT=$(submitArrays crowd_fit 0 "$NTASKS" "$CORES" "$OUT/jobs/fit.sh" "" \
       --cpus-per-task=1 --mem="$MEM" --time="$TIME")
 STITCH=$(submitArrays crowd_stitch 1 "$NRUN" "$NRUN" "$OUT/jobs/stitch.sh" "afterany:$FIT" \
@@ -215,4 +221,4 @@ echo
 [ "$DRY_RUN" = 1 ] && echo "dry run: nothing submitted" \
   || echo "submitted fit job(s) ${FIT//:/ } and stitch job(s) ${STITCH//:/ }"
 echo "results in $OUT/visit<VISIT>_det<DDD>/ (logs in each run's logs/)"
-echo "follow:  squeue -u \$USER   |   ls $OUT/visit*_det*/tile_*.fits | wc -l   (out of ~$((NRUN * NTILES)))"
+echo "follow:  python3 $PKG/examples/check_runs.py $OUT     (one line per run: tasks, tiles, last log line)"

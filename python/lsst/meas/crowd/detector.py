@@ -29,6 +29,10 @@ its interior is kept:
 1. `fitTiles` fits the tiles (all of them, a region, or one share of them for a Slurm array
    task) and writes one ``tile_<name>.fits`` per tile -- data, model, variance, bad-pixel mask
    and the photometry table.  Tiles already on disk are skipped, so a job can be restarted.
+   A tile whose own (PIFF) PSF came out wrong -- its bright stars' median aperture - PSF
+   magnitude off by more than ``psfFallbackMaxApPsf``, or its PSF FWHM off from the visit PSF's
+   by more than ``psfFallbackMaxFwhmRatio`` -- is refitted at once with the visit's PSF
+   (`psfFallbackCheck`), and the better of the two fits is kept.
 2. `stitchTiles` assembles the interiors into full-detector images (``detector_mosaic.fits``:
    DATA, MODEL, RESIDUAL, RESIDUAL_SIGMA, VARIANCE, BAD, TILE extensions -- opens in DS9) and
    merges the
@@ -43,7 +47,7 @@ RESIDUAL = DATA - MODEL and RESIDUAL_SIGMA = RESIDUAL / sqrt(VARIANCE), both NaN
 
 __all__ = ["tileSpecs", "tileName", "saveTileProducts", "addTileResiduals", "fitTiles",
            "stitchTiles", "loadMosaic", "loadTile", "plotTile", "plotDetector", "kernelStats",
-           "gridPsfOutliers", "tileWarnings"]
+           "gridPsfOutliers", "tileWarnings", "psfFallbackCheck"]
 
 import contextlib
 import glob
@@ -507,6 +511,7 @@ def fitTiles(visit, detector, config=None, outDir="detector_run", tile=400, pad=
              collection="LSSTCam/runs/DRP/DP2", instrument="LSSTCam",
              visitImageCollections="LSSTCam/runs/*", psfSource="visit", overwrite=False,
              visitImage=None, plots=None, plotDir=None, allSourcePages=False, nJobs=1,
+             psfFallback=True, psfFallbackMaxApPsf=0.1, psfFallbackMaxFwhmRatio=1.3,
              **overrides):
     """Fit this task's share of a detector's tiles and write one file per tile.
 
@@ -558,6 +563,17 @@ def fitTiles(visit, detector, config=None, outDir="detector_run", tile=400, pad=
         and its log (``<outDir>/logs/<tile>.log``) and uses one BLAS thread.  ``"auto"``: the
         usable CPUs (`availableCpus`, which honours container CPU quotas).  1 = one after another
         in this process, with BLAS threads capped at the usable CPUs.
+    psfFallback : `bool`, optional
+        Refit a tile with the visit's PSF (no PSF refit) when the PSF it fitted for itself fails
+        `psfFallbackCheck`, and keep the better fit.  Only for tiles that refit their PSF
+        (``refitPsf``).  The tile file's header says which PSF was kept (``PSFMODE``) and why
+        (``PSFFAIL``).
+    psfFallbackMaxApPsf : `float`, optional
+        Failed: the median aperture - PSF magnitude of the tile's point sources with S/N > 20
+        is beyond +/- this [mag] (the PSF misses light).
+    psfFallbackMaxFwhmRatio : `float`, optional
+        Failed: the tile's PSF FWHM is more than this times the visit PSF's at the tile centre
+        (or less than its inverse).
     **overrides
         Keyword arguments of ``runSessionGaia`` (e.g. ``maxOuter=3, maxInner=15``).
 
@@ -618,7 +634,9 @@ def fitTiles(visit, detector, config=None, outDir="detector_run", tile=400, pad=
     kw.update(overrides)
     _TILE.clear()
     _TILE.update(sess=sess, cfg=cfg, kw=kw, paths=paths, plotNames=plotNames, plotDir=plotDir,
-                 allSourcePages=allSourcePages, visit=visit, detector=detector)
+                 allSourcePages=allSourcePages, visit=visit, detector=detector,
+                 psfFallback=(dict(maxApPsf=psfFallbackMaxApPsf, maxFwhmRatio=psfFallbackMaxFwhmRatio)
+                              if psfFallback else None))
     tAll = time.perf_counter()
     names = [tileName(s) for s in todo]
     if nJobs == "auto":
@@ -1047,12 +1065,48 @@ def _fitTile(name):
         note = _psfNote(run, tilePsf is not None)
         if name in _TILE.get("wantKernel", ()):
             kernel = _localKernel(run, sess.jobs[name]["interior"])
-        with contextlib.redirect_stdout(io.StringIO()):
-            phot = (run.photometry if getattr(run, "photometry", None) is not None
-                    else measurePhotometry(run, verbose=False, gaia=getattr(sess, "gaia", None)))
+
+        def _phot(r):
+            with contextlib.redirect_stdout(io.StringIO()):
+                return (r.photometry if getattr(r, "photometry", None) is not None
+                        else measurePhotometry(r, verbose=False, gaia=getattr(sess, "gaia", None)))
+
+        phot = _phot(run)
+        psfMeta = {}
+        fb = _TILE.get("psfFallback")
+        refits = dict(cfg, **kw).get("refitPsf", "piff")
+        if fb and refits:
+            from .fitLib import _fwhm
+            fwhmVisit = _fwhm(sess.psf, sess.jobs[name]["interior"].getCenter())
+            failed, why, score = psfFallbackCheck(phot, fwhmVisit, **fb)
+            psfMeta = dict(psfMode="tile")
+            if failed:
+                print(f"######## tile {name}: its own PSF failed the check ({why}) -- refitting "
+                      f"it with the visit PSF (FWHM {fwhmVisit:.2f} px)")
+                try:
+                    run2 = runSessionGaia(sess, cfg, names=[name], plotFinal=False,
+                                          **dict(_TILE["kw"], refitPsf=False))[name]
+                    phot2 = _phot(run2)
+                    failed2, why2, score2 = psfFallbackCheck(phot2, fwhmVisit, **fb)
+                    keep2 = (not failed2) or score2 < score
+                    print(f"######## tile {name}: visit PSF "
+                          + (f"passes the check" if not failed2 else f"also fails ({why2})")
+                          + f" -> keeping the {'visit' if keep2 else 'own'} PSF fit")
+                    if keep2:
+                        run, phot, note = run2, phot2, f"own PSF failed ({why}), visit PSF kept"
+                        psfMeta = dict(psfMode="visit", psfFail=why[:60])
+                    else:
+                        note = f"own PSF failed ({why}), visit PSF no better ({why2}), own kept"
+                        psfMeta = dict(psfMode="tile", psfFail=why[:60])
+                except Exception as e:           # keep the first fit
+                    import traceback
+                    traceback.print_exc()
+                    print(f"######## tile {name}: visit-PSF refit failed ({type(e).__name__}: {e}) "
+                          "-- keeping the first fit")
+                    psfMeta = dict(psfMode="tile", psfFail=why[:60])
         saveTileProducts(run, paths[name], phot,
                          meta=dict(visit=visit, detector=detector,
-                                   seconds=time.perf_counter() - t0))
+                                   seconds=time.perf_counter() - t0, **psfMeta))
         if name in plotNames:
             from .runPlots import saveRunPlots
             t1 = time.perf_counter()
@@ -1072,6 +1126,59 @@ def _fitTile(name):
         sess.jobs.pop(name, None)                # free the cutout
     _TILE["lastNote"], _TILE["lastKernel"] = note, kernel
     return nIn
+
+
+def psfFallbackCheck(phot, fwhmVisit, maxApPsf=0.1, maxFwhmRatio=1.3, minSnr=20.0):
+    """Has a tile's fitted PSF gone wrong?
+
+    A wrong PSF leaves light outside the PSF model, so the point sources' aperture magnitudes
+    come out brighter than their PSF magnitudes, and it is usually much wider than the visit's.
+
+    Parameters
+    ----------
+    phot : `astropy.table.Table`
+        The tile's photometry (`lsst.meas.crowd.photometry.measurePhotometry`); its
+        ``meta['fwhmPx']`` is the FWHM of the PSF the fit used.
+    fwhmVisit : `float`
+        FWHM of the visit's PSF at the tile [px].
+    maxApPsf : `float`, optional
+        Failed if the median ``apMinusPsf`` of the point sources with S/N > ``minSnr`` (and their
+        aperture on usable pixels) is beyond +/- this [mag].
+    maxFwhmRatio : `float`, optional
+        Failed if the PSF FWHM is more than this times ``fwhmVisit`` (or less than its inverse).
+    minSnr : `float`, optional
+        S/N of the stars used for the aperture - PSF median.
+
+    Returns
+    -------
+    failed : `bool`
+        The PSF failed one of the two tests.
+    why : `str`
+        What failed ("" if nothing).
+    score : `float`
+        How far off it is (larger = worse): ``|median ap - PSF| / maxApPsf`` or the FWHM ratio's
+        log distance from 1 over that of ``maxFwhmRatio``, whichever is larger.
+    """
+    def col(n, default):
+        return np.asarray(phot[n], float) if n in phot.colnames else np.full(len(phot), default)
+
+    ap = col("apMinusPsf", np.nan)
+    ok = np.isfinite(ap) & (col("psfSnr", 0.0) > minSnr) & (col("apCoverage", 1.0) > 0.95)
+    if "extended" in phot.colnames:
+        ok &= ~np.asarray(phot["extended"], bool)
+    med = float(np.median(ap[ok])) if ok.sum() >= 5 else np.nan
+    fwhm = float(phot.meta.get("fwhmPx", np.nan))
+    ratio = fwhm / fwhmVisit if fwhmVisit > 0 else np.nan
+    why, score = [], 0.0
+    if np.isfinite(med):
+        score = abs(med) / maxApPsf
+        if abs(med) > maxApPsf:
+            why.append(f"ap - PSF {med:+.2f} mag")
+    if np.isfinite(ratio) and ratio > 0:
+        score = max(score, abs(np.log(ratio)) / np.log(maxFwhmRatio))
+        if not (1 / maxFwhmRatio <= ratio <= maxFwhmRatio):
+            why.append(f"FWHM {fwhm:.1f} px vs the visit's {fwhmVisit:.1f}")
+    return bool(why), ", ".join(why), float(score)
 
 
 def _psfNote(run, fromGrid):

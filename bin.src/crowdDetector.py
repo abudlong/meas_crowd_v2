@@ -41,6 +41,11 @@ source pages and cutouts, final comparison, ...) of the chosen tiles to DIR/plot
 'sample' (default) = 7 tiles (corners, centre, two edge midpoints), 'all' = every tile, 'none'.
 Task 0 also writes the detector-level PSF plots to DIR/plots/detector/.
 
+A tile whose own PSF fails the check (median ap - PSF of its bright stars beyond 0.1 mag, or a
+FWHM more than 1.3 x the visit PSF's) is refitted at once with the visit PSF, and the better fit
+is kept: --no-psf-fallback turns this off, --psf-fallback-ap-psf / --psf-fallback-fwhm-ratio
+set the limits.
+
 `fit` can be rerun: tiles already written are skipped.  Run `stitch` after all tasks finished
 (or any time, to look at the tiles done so far).
 """
@@ -103,6 +108,12 @@ def main(argv=None):
     f.add_argument("--all-source-pages", action="store_true",
                    help="a per-source page for every source of a plotted tile (default 4 pages)")
     f.add_argument("--overwrite", action="store_true")
+    f.add_argument("--no-psf-fallback", action="store_true",
+                   help="do not refit a tile with the visit PSF when its own PSF fails the check")
+    f.add_argument("--psf-fallback-ap-psf", type=float, default=0.1,
+                   help="PSF check: largest |median ap - PSF| of the S/N > 20 stars [mag] (0.1)")
+    f.add_argument("--psf-fallback-fwhm-ratio", type=float, default=1.3,
+                   help="PSF check: largest ratio of the tile PSF's FWHM to the visit PSF's (1.3)")
     f.add_argument("--n-jobs", type=int, default=_envInt("SLURM_CPUS_PER_TASK", 1),
                    help="tiles fitted at once in parallel worker processes (default: "
                         "$SLURM_CPUS_PER_TASK, else 1)")
@@ -140,7 +151,10 @@ def main(argv=None):
                           **{k: v for k, v in (("maxOuter", args.max_outer),
                                                ("maxInner", args.max_inner)) if v is not None},
                           jointSolver=args.joint_solver, nJobs=args.n_jobs,
-                          plots=_plots(args.plots), allSourcePages=args.all_source_pages)
+                          plots=_plots(args.plots), allSourcePages=args.all_source_pages,
+                          psfFallback=not args.no_psf_fallback,
+                          psfFallbackMaxApPsf=args.psf_fallback_ap_psf,
+                          psfFallbackMaxFwhmRatio=args.psf_fallback_fwhm_ratio)
     elif args.cmd == "stitch":
         detector.stitchTiles(args.out)
     else:

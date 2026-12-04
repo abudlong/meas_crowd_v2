@@ -274,6 +274,30 @@ to `$OUT/visit<VISIT>_det<DDD>/` (same files as a single-detector run, with the 
 `logs/`), and a stitch + plot task per run follows the fits.  Submitting the same command again
 fits only the missing tiles.
 
+Follow the runs with `examples/check_runs.py` (Python 3 only, no stack needed), one line per run:
+
+```bash
+python3 examples/check_runs.py $OUT                  # once
+watch -n 60 python3 examples/check_runs.py $OUT      # refresh every minute
+```
+
+```text
+visit          det  tasks done/run/wait/fail  state        elapsed    tiles stitched last log line
+2025071900127  116  37/73/0/0 of 110          fitting      1:12:05   37/110 no       ...
+```
+
+It takes the task states from Slurm (job ids in `$OUT/jobs/submitted.txt`) and otherwise from
+the logs, and lists the logs of failed tasks.
+
+When the runs are done, `examples/run_analysis.ipynb` (set `OUT` in its settings cell) shows how
+well the fit did: inventory and depth, the whole detector and the full stitched image (data \|
+model \| residual), fit quality per tile, the visit image's mask planes, cutouts with and without
+the sources circled, single-star stamps, colour-magnitude diagrams (between bands, against Gaia,
+and against another catalogue such as DAOPHOT or the LSST pipeline, with the colours compared star
+by star), puff and spur diagrams, and repeat visits in the same band.  It reads only the output
+files; an LSST kernel adds the band lookup, the pipeline's catalogue and the mask planes from the
+Butler (otherwise set `BANDS`, `REF_FILES` and `MASK_FILES`).
+
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `OUT` | output directory (required) | |
