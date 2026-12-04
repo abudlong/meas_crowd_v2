@@ -11,6 +11,9 @@
 #   nearsat07  ... above 0.7 x
 #   extfar     the PSF model's own profile kept to 17-19.5 px (a fitted Moffat beyond; default 12-16)
 #   extnear    ... only to 8-12 px
+#   piff41     PIFF PSF model 41 px (instead of 25): the model itself reaches 20 px, and the
+#              Moffat extension starts at 12-16 px as configured (a 25 px kernel caps it at 9-11 px,
+#              so extfar = base there)
 # Default VARIANTS="grow4 nearsat05 extfar".  Each run goes to $(dirname of RUN's OUT)/<det>_sat_<variant>;
 # COMPARE= sets the folder of links (default: next to them, sat_compare_<visit>_det<det>).
 # DRY_RUN=1 prints the plan.  CORES / MEM / TIME are passed on to usdf_runs.sh.
@@ -38,7 +41,7 @@ base = json.load(open(src))
 if base.get("refitPsf") is False:
     print(f"note: {src} has refitPsf false (a manual visit-PSF refit?); config_original.json may be the run's")
 changes = dict(grow4=dict(satGrowPx=4), nearsat05=dict(nearSatFrac=0.5), nearsat07=dict(nearSatFrac=0.7),
-               extfar=dict(psfExtBlend=[17.0, 19.5]), extnear=dict(psfExtBlend=[8.0, 12.0]))
+               extfar=dict(psfExtBlend=[17.0, 19.5]), piff41=dict(piffStampSize=41), extnear=dict(psfExtBlend=[8.0, 12.0]))
 for v in variants:
     if v not in changes:
         sys.exit(f"unknown variant {v}: one of {', '.join(changes)}")

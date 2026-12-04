@@ -58,7 +58,7 @@ def loadVariant(d):
         if "inInterior" in t.colnames:
             t = t[np.asarray(t["inInterior"], bool)]
         parts.append(t)
-    return (vstack(parts) if parts else None), modes
+    return (vstack(parts, metadata_conflicts="silent") if parts else None), modes
 
 
 def deltas(t, colour):

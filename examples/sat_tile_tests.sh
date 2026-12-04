@@ -13,6 +13,7 @@
 #   grow4       4 px (instead of 2) around saturated pixels excluded
 #   extfar      the PSF model's own profile kept to 17-19.5 px, a fitted Moffat beyond (default 12-16)
 #   extnear     ... only to 8-12 px
+#   piff41      PIFF PSF model 41 px instead of 25 (reaches 20 px; extfar = base with 25 px kernels)
 #   wingsfar    the measured wing profile replaces the PSF model's only beyond 3.5-5 FWHM
 #   nowings     no wing profile from the bright stars (the PSF model's own extended wings)
 # wingsfar / nowings change nothing when the wing measurement is rejected ("wings from stars:
@@ -50,7 +51,7 @@ base = json.load(open(src))
 if base.get("refitPsf") is False:
     print(f"note: {src} has refitPsf false (a manual visit-PSF refit?); config_original.json may be the run's")
 changes = dict(base={}, nearsat07=dict(nearSatFrac=0.7), nearsat05=dict(nearSatFrac=0.5),
-               grow4=dict(satGrowPx=4), extfar=dict(psfExtBlend=[17.0, 19.5]),
+               grow4=dict(satGrowPx=4), extfar=dict(psfExtBlend=[17.0, 19.5]), piff41=dict(piffStampSize=41),
                extnear=dict(psfExtBlend=[8.0, 12.0]), wingsfar=dict(wingBlendFwhm=[3.5, 5.0]),
                nowings=dict(wingsFromStars=False))
 for v in variants:
