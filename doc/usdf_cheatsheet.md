@@ -116,6 +116,19 @@ CONFIG=$CF/config_visitpsf.json OUT=$CF/det116 bash examples/usdf_runs.sh 202507
 `fit` writes the configuration it used to the run's `config.json`, so after such a refit copy
 the original back (`cp config_original.json config.json`) to keep the record right.
 
+## 7b. Try settings on one tile (saturated stars against Gaia)
+
+Pick a tile with many saturated stars (the `tile` column of `detector_catalog.fits`, stars with
+`bcNSatCore > 0`), then refit it once per setting and compare its saturated stars with Gaia:
+
+```bash
+RUN=$CF/det116_fallback_test/visit2025071900175_det116 TILE=x1489_y0364 bash examples/sat_tile_tests.sh
+python examples/sat_compare.py $CF/det116_fallback_test/sat_tests_x1489_y0364     # when the jobs end
+```
+
+Variants (each one change to the run's `config.json`): `base`, `nearsat07`, `nearsat05`, `grow4`,
+`wingsfar`, `nowings`; `VARIANTS="base grow4"` picks some.
+
 ## 8. Things that bit us
 
 * Submit each command once; check `squeue` before submitting again.
