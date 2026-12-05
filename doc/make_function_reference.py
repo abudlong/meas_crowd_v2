@@ -53,6 +53,7 @@ MODULES = [
     ("stagePlots", "plots of the intermediate stages and pass-to-pass comparison"),
     ("sourcePlots", "per-source cutouts, cross-sections and magnitudes"),
     ("detector", "whole-detector runs: tiles, stitching, mosaic and tile plots"),
+    ("saturation", "the Gaia-calibrated correction of saturated stars' magnitudes (psfMagCorr)"),
     ("runPlots", "write every plot of a run, of the detector-level PSF, or of chosen tiles"),
     ("fastKernels", "fast PSF stamps (C++ with a NumPy fallback)"),
     ("sparseSolver", "the sparse joint-fit solver: pipe_crowd's Eigen LSCG with an x >= 0 active set"),

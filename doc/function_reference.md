@@ -2,7 +2,7 @@
 
 Every public function and class of `lsst.meas.crowd`: what it does, its parameters (with types and defaults) and what it returns.  Generated from the docstrings by `doc/make_function_reference.py`; do not edit by hand (run `python doc/make_function_reference.py` after changing a docstring).  How the pipeline fits together is in [pipeline_guide.md](pipeline_guide.md); the output catalogue in [catalog_columns.md](catalog_columns.md).
 
-196 functions and 5 classes in 13 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
+206 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
 
 ## Start here
 
@@ -28,14 +28,15 @@ Every public function and class of `lsst.meas.crowd`: what it does, its paramete
 
 | Module | Role | Public functions / classes |
 | --- | --- | --- |
-| [`pipeline`](#pipeline) | the driver: run the pipeline on cutouts from Gaia starting positions, inner / outer loops, PSF refinement, diagnostics | 45 |
+| [`pipeline`](#pipeline) | the driver: run the pipeline on cutouts from Gaia starting positions, inner / outer loops, PSF refinement, diagnostics | 46 |
 | [`session`](#session) | load a visit, cut out regions, set up the PSF; configuration; saving runs | 19 |
 | [`gaiaCatalog`](#gaiacatalog) | the Gaia catalogue and the starting positions of each cutout | 4 |
-| [`photometry`](#photometry) | PSF and aperture photometry, errors, the Gaia comparison | 9 |
+| [`photometry`](#photometry) | PSF and aperture photometry, errors, the Gaia comparison | 10 |
 | [`plotting`](#plotting) | final data / model / residual plots and residual diagnostics | 9 |
 | [`stagePlots`](#stageplots) | plots of the intermediate stages and pass-to-pass comparison | 6 |
 | [`sourcePlots`](#sourceplots) | per-source cutouts, cross-sections and magnitudes | 3 |
-| [`detector`](#detector) | whole-detector runs: tiles, stitching, mosaic and tile plots | 16 |
+| [`detector`](#detector) | whole-detector runs: tiles, stitching, mosaic and tile plots | 20 |
+| [`saturation`](#saturation) | the Gaia-calibrated correction of saturated stars' magnitudes (psfMagCorr) | 4 |
 | [`runPlots`](#runplots) | write every plot of a run, of the detector-level PSF, or of chosen tiles | 4 |
 | [`fastKernels`](#fastkernels) | fast PSF stamps (C++ with a NumPy fallback) | 6 |
 | [`sparseSolver`](#sparsesolver) | the sparse joint-fit solver: pipe_crowd's Eigen LSCG with an x >= 0 active set | 4 |
@@ -64,6 +65,7 @@ Adaptive, iterative joint PSF-fitting pipeline starting from Gaia positions.
 | [`measureModelError`](#pipelinemeasuremodelerror) | Measure the PSF model error as a fraction of the model per pixel. |
 | [`satZones`](#pipelinesatzones) | Find the zones around saturated stars. |
 | [`satCoreLabels`](#pipelinesatcorelabels) | Label the saturated cores, each grown by max(3 px, FWHM/2). |
+| [`shareCorrections`](#pipelinesharecorrections) | Share the correction light of overlapping corrected stars out by their PSF models. |
 | [`brightStarCorrections`](#pipelinebrightstarcorrections) | Fit local correction terms for every bright or saturated star. |
 | [`printBrightCorrections`](#pipelineprintbrightcorrections) | Print the table of bright-star corrections. |
 | [`ringMimics`](#pipelineringmimics) | Find faint non-Gaia sources that are fakes absorbing a bright star's wing excess. |
@@ -326,6 +328,23 @@ Label the saturated cores, each grown by max(3 px, FWHM/2).
 | Returns | Type | Description |
 | --- | --- | --- |
 | `labels` | `numpy.ndarray` [`int`] | Core label per pixel (0 = none). |
+
+### pipeline.shareCorrections
+
+`shareCorrections(bcorr, fit)`
+
+Share the correction light of overlapping corrected stars out by their PSF models.
+
+Each corrected star's terms are fitted to the residual around it, one star after another, so where two corrected stars overlap the light between them can be split between their correction images in many ways that fit the image equally well -- one star's rings positive, the other's negative.  ``brightCorrFlux = "total"`` counts each star's share in its ``psfFlux``, so an arbitrary split becomes a flux error (the aperture, which sees the image, disagrees).  Here the correction images of the unsaturated corrected stars are summed and every pixel's sum is given to the stars in proportion to their PSF models there (``amp * stamp``).  The total correction light, and so the model, is unchanged; a star with no corrected star overlapping keeps its own image exactly.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `bcorr` | `dict` [`int`, `dict`] | `brightStarCorrections`' info, updated in place: ``img`` and ``fluxTotal`` become the shared image and its sum; the fitted ones are kept as ``imgFit`` and ``fluxTotalFit``. |
+| `fit` | `dict` | The joint fit (``comps``, ``amps``) the corrections belong to. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `nShared` | `int` | Number of stars whose image changed (they overlap another corrected star). |
 
 ### pipeline.brightStarCorrections
 
@@ -1487,6 +1506,7 @@ Magnitudes of the fitted sources.
 | [`fluxToMag`](#photometryfluxtomag) | Convert fluxes (and errors) to magnitudes. |
 | [`apertureFlux`](#photometryapertureflux) | Sum the flux in a circular aperture. |
 | [`apertureCorrection`](#photometryaperturecorrection) | Return the fraction of a PSF kernel's flux inside a radius. |
+| [`starApertureCorrection`](#photometrystaraperturecorrection) | Return how a star's own profile changes the PSF aperture correction. |
 | [`fisherFluxErrors`](#photometryfisherfluxerrors) | Return the 1-sigma errors of jointly fitted amplitudes. |
 | [`psfFluxErrors`](#photometrypsffluxerrors) | Return the Fisher errors of the PSF fluxes of a run's final joint fit. |
 | [`zeroPointFromRun`](#photometryzeropointfromrun) | Return the magnitude zero point of a run's image units. |
@@ -1546,6 +1566,27 @@ Return the fraction of a PSF kernel's flux inside a radius.
 | Returns | Type | Description |
 | --- | --- | --- |
 | `fraction` | `float` | Enclosed flux fraction. |
+
+### photometry.starApertureCorrection
+
+`starApertureCorrection(psfModel, starModel, x, y, radius, x0=0, y0=0, limits=(0.5, 1.5))`
+
+Return how a star's own profile changes the PSF aperture correction.
+
+The aperture correction (`apertureCorrection`) assumes every star has the PSF's profile.  A bright star with correction terms does not (that is why it has them): its light within the aperture is a different fraction of its total.  This returns ``(aperture / total of starModel) / (aperture / total of psfModel)``, both measured the same way on the same pixels, so the stamp size and pixelisation cancel: multiply the PSF aperture correction by it.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `psfModel` | `numpy.ndarray` | The star's PSF model alone (its amplitude times its PSF stamp), zero elsewhere. |
+| `starModel` | `numpy.ndarray` | Its PSF model plus its correction image. |
+| `x, y` | `float` | Centre in parent pixel coordinates. |
+| `radius` | `float` | Aperture radius [px]. |
+| `x0, y0` | `int`, optional | Parent pixel coordinates of ``[0, 0]``. |
+| `limits` | `tuple` [`float`, `float`], optional | A ratio outside this range is not trusted: 1 is returned. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `ratio` | `float` | The factor for the aperture correction (1 = the PSF's). |
 
 ### photometry.fisherFluxErrors
 
@@ -1633,7 +1674,7 @@ Long names are shortened (`FITS_META_KEYS`, else the first 8 characters, upper c
 
 ### photometry.measurePhotometry
 
-`measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=None, gaiaMatchPx=1.0)`
+`measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=None, gaiaMatchPx=1.0, starApCorr=True)`
 
 Measure PSF and aperture magnitudes of a run's sources.
 
@@ -1645,10 +1686,11 @@ Measure PSF and aperture magnitudes of a run's sources.
 | `verbose` | `bool`, optional | Print a summary. |
 | `gaia` | `astropy.table.Table` or `bool`, optional | The Gaia catalogue for the Gaia comparison columns of `compareWithGaia`; None (default) uses the run's own (``run.gaia``, the catalogue it started from) if it has one, False leaves the columns out. |
 | `gaiaMatchPx` | `float`, optional | Gaia match radius for sources that did not start from a Gaia position [px]. |
+| `starApCorr` | `bool`, optional | For stars with bright-star correction terms, correct the aperture flux to total with the star's own profile (PSF + correction) instead of the PSF's (`starApertureCorrection`). Their profile differs from the PSF out to the correction radius, so the PSF's correction does not restore their light outside the aperture.  False = the PSF's, for every star. |
 
 | Returns | Type | Description |
 | --- | --- | --- |
-| `table` | `astropy.table.Table` | ``id``, ``x``, ``y``, ``ra``, ``dec``, ``gaia``, ``gaiaIndex``, ``gaiaG``, ``extended``, ``inInterior``, ``psfFlux``, ``psfFluxErr``, ``psfSnr``, ``psfMag``, ``psfMagErr``, ``apFlux``, ``apFluxErr``, ``apCoverage``, ``apMag``, ``apMagErr``, ``apMinusPsf`` (and, with ``gaia``, the `compareWithGaia` columns); ``meta`` has the zero point and aperture settings.  The columns and their units are described in ``doc/catalog_columns.md``. |
+| `table` | `astropy.table.Table` | ``id``, ``x``, ``y``, ``ra``, ``dec``, ``gaia``, ``gaiaIndex``, ``gaiaG``, ``extended``, ``inInterior``, ``psfFlux``, ``psfFluxErr``, ``psfSnr``, ``psfMag``, ``psfMagErr``, ``apFlux``, ``apFluxErr``, ``apCoverage``, ``apCorr``, ``apMag``, ``apMagErr``, ``apMinusPsf``, ``apResidFrac``, ``brightCorr``, ``bcFluxFrac``, ``bcShapeFrac``, ``bcApFrac``, ``bcChi2Before``, ``bcChi2After``, ``bcNSat``, ``bcNSatCore`` (and, with ``gaia``, the `compareWithGaia` columns); ``meta`` has the zero point and aperture settings.  The columns and their units are described in ``doc/catalog_columns.md``. |
 
 ## plotting
 
@@ -2114,7 +2156,11 @@ Whole-detector runs: tile, fit, stitch.
 | [`availableCpus`](#detectoravailablecpus) | Return the number of CPUs this process may actually use. |
 | [`limitBlasThreads`](#detectorlimitblasthreads) | Cap the threads of NumPy's BLAS / OpenMP libraries in this process (default: the usable CPUs). |
 | [`sampleTiles`](#detectorsampletiles) | Pick about ``n`` tiles spread evenly over the detector, edges and corners included. |
+| [`kernelStats`](#detectorkernelstats) | Return a PSF kernel's half-maximum FWHM [px] and its flux fraction within 2 x that FWHM. |
+| [`gridPsfOutliers`](#detectorgridpsfoutliers) | Find sampled PSFs unlike the others: too wide, or too much flux in the wings. |
+| [`tileWarnings`](#detectortilewarnings) | Flag tiles whose PSF width or flux errors stand out from the detector's other tiles. |
 | [`gridPsfs`](#detectorgridpsfs) | Interpolate local PSF models to tiles: inverse-distance-squared mean of the nearest ones. |
+| [`psfFallbackCheck`](#detectorpsffallbackcheck) | Check whether a tile's fitted PSF has gone wrong. |
 | [`stitchTiles`](#detectorstitchtiles) | Assemble the tile files into full-detector images and one catalogue. |
 | [`loadMosaic`](#detectorloadmosaic) | Read the files written by `stitchTiles`. |
 | [`loadTile`](#detectorloadtile) | Read one tile file written by `saveTileProducts`. |
@@ -2231,7 +2277,7 @@ Builds the border (`buildSkyExtension` on `_neighbourStrips`) and prints, per si
 
 ### detector.fitTiles
 
-`fitTiles(visit, detector, config=None, outDir='detector_run', tile=400, pad=30, taskIndex=0, nTasks=1, region=None, repo='dp2_prep', collection='LSSTCam/runs/DRP/DP2', instrument='LSSTCam', visitImageCollections='LSSTCam/runs/*', psfSource='visit', overwrite=False, visitImage=None, plots=None, plotDir=None, allSourcePages=False, nJobs=1, **overrides)`
+`fitTiles(visit, detector, config=None, outDir='detector_run', tile=400, pad=30, taskIndex=0, nTasks=1, region=None, repo='dp2_prep', collection='LSSTCam/runs/DRP/DP2', instrument='LSSTCam', visitImageCollections='LSSTCam/runs/*', psfSource='visit', overwrite=False, visitImage=None, plots=None, plotDir=None, allSourcePages=False, nJobs=1, psfFallback=True, psfFallbackMaxApPsf=0.1, psfFallbackMaxFwhmRatio=1.3, **overrides)`
 
 Fit this task's share of a detector's tiles and write one file per tile.
 
@@ -2256,6 +2302,9 @@ Tiles already on disk are skipped, so the job can be restarted; a failing tile i
 | `plotDir` | `str`, optional | Directory for the plots (default ``<outDir>/plots``). |
 | `allSourcePages` | `bool`, optional | Write a per-source page for every source of a plotted tile (default: 4 pages). |
 | `nJobs` | `int` or `str`, optional | Fit this many tiles at once in forked worker processes; each worker writes its tile file and its log (``<outDir>/logs/<tile>.log``) and uses one BLAS thread.  ``"auto"``: the usable CPUs (`availableCpus`, which honours container CPU quotas).  1 = one after another in this process, with BLAS threads capped at the usable CPUs. |
+| `psfFallback` | `bool`, optional | Refit a tile with the visit's PSF (no PSF refit) when the PSF it fitted for itself fails `psfFallbackCheck`, and keep the better fit.  Only for tiles that refit their PSF (``refitPsf``).  The tile file's header says which PSF was kept (``PSFMODE``) and why (``PSFFAIL``). |
+| `psfFallbackMaxApPsf` | `float`, optional | Failed: the median aperture - PSF magnitude of the tile's point sources with S/N > 20 is beyond +/- this [mag] (the PSF misses light). |
+| `psfFallbackMaxFwhmRatio` | `float`, optional | Failed: the tile's PSF FWHM is more than this times the visit PSF's at the tile centre (or less than its inverse). |
 | `**overrides` | – | Keyword arguments of ``runSessionGaia`` (e.g. ``maxOuter=3, maxInner=15``). |
 
 | Returns | Type | Description |
@@ -2314,6 +2363,59 @@ The tile nearest each point of a square grid that runs from the first to the las
 | --- | --- | --- |
 | `picks` | `list` [`tuple`] | The chosen specs (no repeats; all of them when there are at most ``n``). |
 
+### detector.kernelStats
+
+`kernelStats(kernel)`
+
+Return a PSF kernel's half-maximum FWHM [px] and its flux fraction within 2 x that FWHM.
+
+Unlike the second moments, the half-maximum width ignores the wings, and the fraction shows how much flux sits in them.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `kernel` | array-like | Square PSF kernel image (any normalisation). |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `fwhm` | `float` | Half-maximum FWHM [px], from the area above half the peak. |
+| `frac2` | `float` | Fraction of the flux within a radius of 2 x ``fwhm`` of the peak. |
+
+### detector.gridPsfOutliers
+
+`gridPsfOutliers(kernels, maxFwhmRatio=1.5, maxCoreDrop=0.15)`
+
+Find sampled PSFs unlike the others: too wide, or too much flux in the wings.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `kernels` | `list` [`tuple`] | (x, y, kernel) of every sampled tile's PSF. |
+| `maxFwhmRatio` | `float`, optional | Largest accepted ratio of a half-maximum FWHM to the samples' median (or its inverse). |
+| `maxCoreDrop` | `float`, optional | Largest accepted drop of the flux fraction within 2 FWHM below the samples' median. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `outliers` | `dict` [`int`, `str`] | Index into ``kernels`` -> the reason.  Empty with fewer than three samples. |
+
+### detector.tileWarnings
+
+`tileWarnings(cats, fwhms, names, maxFwhmRatio=1.5, maxErrExcess=1.5, snrRange=(30.0, 300.0), minStars=10)`
+
+Flag tiles whose PSF width or flux errors stand out from the detector's other tiles.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `cats` | `list` [`astropy.table.Table`] | Each tile's catalogue (its own sources). |
+| `fwhms` | `list` [`float`] | Each tile's PSF FWHM [px] (NaN if unknown). |
+| `names` | `list` [`str`] | Tile names. |
+| `maxFwhmRatio` | `float`, optional | Flag a FWHM more than this times the tiles' median (or less than its inverse). |
+| `maxErrExcess` | `float`, optional | Flag a tile whose point sources in ``snrRange`` have a median ``psfMagErr`` more than this times the detector's median at their magnitude. |
+| `snrRange` | `tuple` [`float`, `float`], optional | PSF S/N range of the stars used for the error check. |
+| `minStars` | `int`, optional | Fewest such stars for the check. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `warnings` | `list` [`str`] | One line per flagged tile. |
+
 ### detector.gridPsfs
 
 `gridPsfs(kernels, interiors, nNeighbours=4)`
@@ -2330,13 +2432,35 @@ Interpolate local PSF models to tiles: inverse-distance-squared mean of the near
 | --- | --- | --- |
 | `psfs` | `dict` [`str`, `lsst.afw.detection.Psf`] | Tile name -> spatially constant PSF (unit sum). |
 
+### detector.psfFallbackCheck
+
+`psfFallbackCheck(phot, fwhmVisit, maxApPsf=0.1, maxFwhmRatio=1.3, minSnr=20.0)`
+
+Check whether a tile's fitted PSF has gone wrong.
+
+A wrong PSF leaves light outside the PSF model, so the point sources' aperture magnitudes come out brighter than their PSF magnitudes, and it is usually much wider than the visit's.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `phot` | `astropy.table.Table` | The tile's photometry (`lsst.meas.crowd.photometry.measurePhotometry`); its ``meta['fwhmPx']`` is the FWHM of the PSF the fit used. |
+| `fwhmVisit` | `float` | FWHM of the visit's PSF at the tile [px]. |
+| `maxApPsf` | `float`, optional | Failed if the median ``apMinusPsf`` of the point sources with S/N > ``minSnr`` (and their aperture on usable pixels) is beyond +/- this [mag]. |
+| `maxFwhmRatio` | `float`, optional | Failed if the PSF FWHM is more than this times ``fwhmVisit`` (or less than its inverse). |
+| `minSnr` | `float`, optional | S/N of the stars used for the aperture - PSF median. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `failed` | `bool` | The PSF failed one of the two tests. |
+| `why` | `str` | What failed ("" if nothing). |
+| `score` | `float` | How far off it is (larger = worse): ``\|median ap - PSF\| / maxApPsf`` or the FWHM ratio's log distance from 1 over that of ``maxFwhmRatio``, whichever is larger. |
+
 ### detector.stitchTiles
 
-`stitchTiles(outDir='detector_run', mosaicName='detector_mosaic.fits', catalogName='detector_catalog.fits', verbose=True)`
+`stitchTiles(outDir='detector_run', mosaicName='detector_mosaic.fits', catalogName='detector_catalog.fits', verbose=True, satCorrection=True, satCorrectionKw=None)`
 
 Assemble the tile files into full-detector images and one catalogue.
 
-Writes the mosaic (DATA, MODEL, RESIDUAL, RESIDUAL_SIGMA, VARIANCE, BAD and TILE extensions) and the catalogue (every source once, from the tile whose interior contains it) into ``outDir``.  Tile files from older versions without the residual images get them added (`addTileResiduals`).
+Writes the mosaic (DATA, MODEL, RESIDUAL, RESIDUAL_SIGMA, VARIANCE, BAD and TILE extensions) and the catalogue (every source once, from the tile whose interior contains it) into ``outDir``.  Tile files from older versions without the residual images get them added (`addTileResiduals`).  The catalogue gets the Gaia-calibrated saturated-star correction (`saturation.applySaturationCorrection`: ``satRadius``, ``satCorr``, ``satCorrApplied``, ``psfMagCorr``; ``psfMag`` is not changed), and its curve is written to ``saturation_correction.csv``; stitching again recomputes both, without refitting.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -2344,10 +2468,12 @@ Writes the mosaic (DATA, MODEL, RESIDUAL, RESIDUAL_SIGMA, VARIANCE, BAD and TILE
 | `mosaicName` | `str`, optional | Mosaic file name. |
 | `catalogName` | `str`, optional | Catalogue file name. |
 | `verbose` | `bool`, optional | Print a summary. |
+| `satCorrection` | `bool`, optional | Apply the saturated-star correction (False: the columns are still added, with no correction, and ``SATCORR`` says it was switched off). |
+| `satCorrectionKw` | `dict`, optional | Keyword arguments of `saturation.applySaturationCorrection` (``minStars``, ``binPx``, ``minPerBin``, ``maxStep``, ``maxRadius``). |
 
 | Returns | Type | Description |
 | --- | --- | --- |
-| `mosaic` | `dict` | ``data``, ``model``, ``resid``, ``residSigma``, ``var``, ``bad``, ``tile`` (tile index map, -1 = not fitted), ``x0``, ``y0``, ``tiles`` (names), ``interiors`` and ``catalog``. |
+| `mosaic` | `dict` | ``data``, ``model``, ``resid``, ``residSigma``, ``var``, ``bad``, ``tile`` (tile index map, -1 = not fitted), ``x0``, ``y0``, ``tiles`` (names), ``interiors``, ``catalog``, ``warnings`` (tiles whose PSF width or flux errors stand out, `tileWarnings`) and ``satCorrection`` (the correction's summary, `saturation.applySaturationCorrection`). |
 
 Raises: `FileNotFoundError` (Raised if ``outDir`` has no tile files.)
 
@@ -2423,6 +2549,100 @@ Plot data | model | residual | residual/sigma of a stitched detector or a zoom.
 | Returns | Type | Description |
 | --- | --- | --- |
 | `result` | `dict` | ``residualSigma`` (robust sigma of residual/sigma over the view) and ``binning``. |
+
+## saturation
+
+`lsst.meas.crowd.saturation`: the Gaia-calibrated correction of saturated stars' magnitudes (psfMagCorr).
+
+Gaia-calibrated correction of the magnitudes of saturated stars.
+
+| Name | Summary |
+| --- | --- |
+| [`excludedRadius`](#saturationexcludedradius) | Distance from each position to the first usable pixel, as the median over directions. |
+| [`gaiaColourResiduals`](#saturationgaiacolourresiduals) | ``mag - G - f(BP - RP)``, with the colour term fitted to the unsaturated stars. |
+| [`correctionCurve`](#saturationcorrectioncurve) | Binned median of ``delta`` against ``radius``, over the radii where it is well measured. |
+| [`applySaturationCorrection`](#saturationapplysaturationcorrection) | Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catalogue. |
+
+### saturation.excludedRadius
+
+`excludedRadius(bad, x, y, x0=0, y0=0, nAngles=32, rMax=30.0, step=0.5)`
+
+Distance from each position to the first usable pixel, as the median over directions.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `bad` | `numpy.ndarray` | 2-d mask, non-zero = pixel excluded from the fit. |
+| `x, y` | array-like | Positions [px, in the coordinates of ``bad`` shifted by ``x0``, ``y0``]. |
+| `x0, y0` | `int`, optional | Coordinates of ``bad[0, 0]``. |
+| `nAngles` | `int`, optional | Directions sampled. |
+| `rMax` | `float`, optional | Largest radius searched [px]; a direction masked all the way counts as ``rMax``. |
+| `step` | `float`, optional | Radial step [px]. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `radius` | `numpy.ndarray` | Per position: the median over directions of the first radius whose pixel is usable (0 = the centre pixel itself is usable).  Directions leaving the mask's area are ignored; NaN if every direction does. |
+
+### saturation.gaiaColourResiduals
+
+`gaiaColourResiduals(cat, fitMag=(16.5, 19.0), minSnr=50.0, order=3, bprpRange=(0.0, 3.0), clip=3.0, magColumn='psfMag')`
+
+``mag - G - f(BP - RP)``, with the colour term fitted to the unsaturated stars.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `cat` | `astropy.table.Table` | Catalogue with ``gaiaMatch``, ``gaiaG``, ``gaiaBpRp``, ``psfSnr``, ``bcNSatCore`` and ``magColumn`` (``extended`` if present). |
+| `fitMag` | `tuple` [`float`, `float`], optional | Magnitude range (of ``magColumn``) of the stars the colour term is fitted to. |
+| `minSnr` | `float`, optional | Their smallest ``psfSnr``. |
+| `order` | `int`, optional | Polynomial order of the colour term. |
+| `bprpRange` | `tuple` [`float`, `float`], optional | Colours used (others get NaN). |
+| `clip` | `float`, optional | Sigma clipping of the fit (three rounds, robust sigma). |
+| `magColumn` | `str`, optional | The magnitude compared. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `delta` | `numpy.ndarray` | Per row (NaN without a Gaia match, colour or magnitude). |
+| `coef` | `numpy.ndarray` or `None` | The colour term (``numpy.polyval`` order); None if fewer than 20 stars were usable. |
+
+### saturation.correctionCurve
+
+`correctionCurve(radius, delta, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1)`
+
+Binned median of ``delta`` against ``radius``, over the radii where it is well measured.
+
+Starting at the smallest radius, bins are kept while each has at least ``minPerBin`` stars, differs from the previous kept bin by at most ``maxStep`` and lies within ``maxRadius``.  Up to ``maxGap`` thin bins in a row are skipped (the curve is interpolated across them); a longer gap, a larger step or ``maxRadius`` ends the curve (on det 116 the 1 mag jump at the 25 px kernel's edge, 12-13 px, where a small error in the radius gives a large error in the correction).
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `radius, delta` | array-like | Per star (non-finite values are ignored). |
+| `binPx` | `float`, optional | Bin width [px]. |
+| `minPerBin` | `int`, optional | Stars a bin needs. |
+| `maxStep` | `float`, optional | Largest change between neighbouring bins [mag]. |
+| `maxRadius` | `float`, optional | Largest bin centre [px] (None = no limit). |
+| `maxGap` | `int`, optional | Thin bins in a row that are skipped rather than ending the curve. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `centres, medians` | `numpy.ndarray` | The curve (empty if no bin qualifies). |
+| `counts` | `numpy.ndarray` | Stars per bin. |
+
+### saturation.applySaturationCorrection
+
+`applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1, verbose=True)`
+
+Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catalogue.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `cat` | `astropy.table.Table` | Detector catalogue (``x``, ``y``, ``psfMag``, ``bcNSatCore``; the Gaia columns for the calibration).  Changed in place. |
+| `bad` | `numpy.ndarray` | Bad-pixel mask of the fit (non-zero = excluded), e.g. the mosaic's BAD image. |
+| `x0, y0` | `int`, optional | Coordinates of ``bad[0, 0]``. |
+| `minStars` | `int`, optional | Saturated Gaia stars needed to measure the curve; with fewer, nothing is corrected. |
+| `binPx, minPerBin, maxStep, maxRadius, maxGap` | optional | See `correctionCurve`. |
+| `verbose` | `bool`, optional | Print a summary. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `info` | `dict` | ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars used), ``nApplied``, ``centres``, ``medians``, ``counts`` (the curve), ``coef`` (colour term), ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` / ``SATRMAX`` (radius range corrected, px). |
 
 ## runPlots
 
@@ -3926,11 +4146,13 @@ Wrap a kernel array as a spatially constant LSST PSF.
 
 ### fitLib.extendKernelWithMoffat
 
-`extendKernelWithMoffat(kernel, newSize=81, fitR=(6.0, 14.0), blend=(12.0, 16.0))`
+`extendKernelWithMoffat(kernel, newSize=81, fitR=(6.0, 14.0), blend=(12.0, 16.0), maxTailFrac=0.2)`
 
 Replace the noisy outer part of a PSF kernel by an analytic Moffat tail.
 
 The azimuthal-mean profile between ``fitR[0]`` and ``fitR[1]`` px is fitted with ``A * (1 + (r/a)^2)^-b`` (relative weighting, so faint outer bins count).  The new kernel equals the original inside ``blend[0]``, the Moffat beyond ``blend[1]``, with a linear cross-fade between, and is renormalised -- fitted amplitudes then become total fluxes including the tail.  Works on an already-extended kernel too.
+
+A degenerate fit -- ``a`` at its upper bound (`MOFFAT_MAX_A`), or more than ``maxTailFrac`` of the flux beyond ``blend[1]`` -- means the kernel's profile hardly falls off, typically a constant floor (pedestal) in the PSF model: such a tail would put most of the flux at large radii (an LSSTCam tile once got a 60 px FWHM this way).  The kernel's floor (the median of its outermost ring, if positive) is then subtracted and the fit repeated; if that is still degenerate, `RuntimeError` is raised and callers keep their PSF.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -3938,13 +4160,14 @@ The azimuthal-mean profile between ``fitR[0]`` and ``fitR[1]`` px is fitted with
 | `newSize` | `int`, optional | Size of the new kernel [px] (odd). |
 | `fitR` | `tuple` [`float`, `float`], optional | Radial range of the Moffat fit [px]. |
 | `blend` | `tuple` [`float`, `float`], optional | Radial range of the cross-fade [px]. |
+| `maxTailFrac` | `float`, optional | Largest accepted flux fraction beyond ``blend[1]``. |
 
 | Returns | Type | Description |
 | --- | --- | --- |
 | `new_kernel` | `numpy.ndarray` | Extended, normalised kernel. |
-| `info` | `dict` | Moffat ``A``, ``a``, ``beta`` and ``tailFrac`` (flux fraction beyond ``blend[1]``). |
+| `info` | `dict` | Moffat ``A``, ``a``, ``beta`` and ``tailFrac`` (flux fraction beyond ``blend[1]``); after a degenerate first fit also ``floor`` (subtracted from the normalised input kernel) and ``firstFit`` (a description of the rejected fit). |
 
-Raises: `RuntimeError` (Raised if the Moffat fit fails.)
+Raises: `RuntimeError` (Raised if the Moffat fit fails or stays degenerate.)
 
 ### fitLib.extendPsfWings
 

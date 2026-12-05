@@ -67,6 +67,8 @@ _API = {
     "photometry": ["measurePhotometry", "compareWithGaia", "fluxToMag", "zeroPointFromRun",
                    "apertureFlux", "psfFluxErrors"],
     "sourcePlots": ["plotSourceCutouts", "sourceCutoutData"],
+    "saturation": ["applySaturationCorrection", "excludedRadius", "correctionCurve",
+                   "gaiaColourResiduals"],
     "detector": ["availableCpus", "limitBlasThreads", "tileSpecs", "fitTiles", "stitchTiles", "loadMosaic", "loadTile",
                  "plotTile", "plotDetector", "saveTileProducts", "addTileResiduals",
                  "gridPsfs", "sampleTiles", "skyExtension", "buildSkyExtension"],

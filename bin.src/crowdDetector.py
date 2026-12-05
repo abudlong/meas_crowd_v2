@@ -27,7 +27,7 @@
                             [--region XMIN XMAX YMIN YMAX]  (test on part of the detector)
                             [--config stellar|crowded|FILE.json]
                             [--plots none|sample|all] [--all-source-pages]
-    crowdDetector.py stitch [--out DIR]                     (mosaic + merged catalogue)
+    crowdDetector.py stitch [--out DIR] [--no-sat-correction]  (mosaic + merged catalogue)
     crowdDetector.py plot   [--out DIR] [--view XMIN XMAX YMIN YMAX] [--png FILE]
 
 DIR defaults to $MEAS_CROWD_OUT if set, else DEFAULT_OUT below.
@@ -48,6 +48,12 @@ set the limits.
 
 `fit` can be rerun: tiles already written are skipped.  Run `stitch` after all tasks finished
 (or any time, to look at the tiles done so far).
+
+`stitch` also corrects the saturated stars against Gaia: psfMagCorr = psfMag minus a curve of the
+radius where each star's usable pixels start (satRadius), measured on the detector's own saturated
+Gaia stars and written to DIR/saturation_correction.csv (lsst.meas.crowd.saturation).  psfMag is
+kept as fitted.  Stitching an existing run again adds or refreshes the correction without refitting;
+--no-sat-correction leaves psfMagCorr = psfMag.
 """
 
 import argparse
@@ -123,6 +129,8 @@ def main(argv=None):
 
     s = sub.add_parser("stitch", help="assemble the tiles into a mosaic + catalogue")
     s.add_argument("--out", default=out, help=outHelp)
+    s.add_argument("--no-sat-correction", action="store_true",
+                   help="do not apply the Gaia-calibrated saturated-star correction (psfMagCorr = psfMag)")
 
     p = sub.add_parser("plot", help="data | model | residual | residual/sigma of the mosaic")
     p.add_argument("--out", default=out, help=outHelp)
@@ -156,7 +164,7 @@ def main(argv=None):
                           psfFallbackMaxApPsf=args.psf_fallback_ap_psf,
                           psfFallbackMaxFwhmRatio=args.psf_fallback_fwhm_ratio)
     elif args.cmd == "stitch":
-        detector.stitchTiles(args.out)
+        detector.stitchTiles(args.out, satCorrection=not args.no_sat_correction)
     else:
         mosaic = detector.stitchTiles(args.out, verbose=False)
         png = args.png or os.path.join(args.out, "detector_view.png")

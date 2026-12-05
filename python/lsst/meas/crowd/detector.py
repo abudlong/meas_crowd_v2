@@ -840,6 +840,18 @@ def kernelStats(kernel):
 
     Unlike the second moments, the half-maximum width ignores the wings, and the fraction shows
     how much flux sits in them.
+
+    Parameters
+    ----------
+    kernel : array-like
+        Square PSF kernel image (any normalisation).
+
+    Returns
+    -------
+    fwhm : `float`
+        Half-maximum FWHM [px], from the area above half the peak.
+    frac2 : `float`
+        Fraction of the flux within a radius of 2 x ``fwhm`` of the peak.
     """
     k = np.asarray(kernel, float)
     k = k / k.sum()
@@ -1152,7 +1164,7 @@ def _visitFwhm(sess, name):
 
 
 def psfFallbackCheck(phot, fwhmVisit, maxApPsf=0.1, maxFwhmRatio=1.3, minSnr=20.0):
-    """Has a tile's fitted PSF gone wrong?
+    """Check whether a tile's fitted PSF has gone wrong.
 
     A wrong PSF leaves light outside the PSF model, so the point sources' aperture magnitudes
     come out brighter than their PSF magnitudes, and it is usually much wider than the visit's.
@@ -1290,13 +1302,17 @@ def _detectorPlots(visitImage, outDir, session, visit, detector, repo, collectio
 
 # ---------------------------------------------------------------- stitching
 def stitchTiles(outDir="detector_run", mosaicName="detector_mosaic.fits",
-                catalogName="detector_catalog.fits", verbose=True):
+                catalogName="detector_catalog.fits", verbose=True, satCorrection=True,
+                satCorrectionKw=None):
     """Assemble the tile files into full-detector images and one catalogue.
 
     Writes the mosaic (DATA, MODEL, RESIDUAL, RESIDUAL_SIGMA, VARIANCE, BAD and TILE extensions)
     and the catalogue (every source once, from the tile whose interior contains it) into
     ``outDir``.  Tile files from older versions without the residual images get them added
-    (`addTileResiduals`).
+    (`addTileResiduals`).  The catalogue gets the Gaia-calibrated saturated-star correction
+    (`saturation.applySaturationCorrection`: ``satRadius``, ``satCorr``, ``satCorrApplied``,
+    ``psfMagCorr``; ``psfMag`` is not changed), and its curve is written to
+    ``saturation_correction.csv``; stitching again recomputes both, without refitting.
 
     Parameters
     ----------
@@ -1308,13 +1324,20 @@ def stitchTiles(outDir="detector_run", mosaicName="detector_mosaic.fits",
         Catalogue file name.
     verbose : `bool`, optional
         Print a summary.
+    satCorrection : `bool`, optional
+        Apply the saturated-star correction (False: the columns are still added, with no
+        correction, and ``SATCORR`` says it was switched off).
+    satCorrectionKw : `dict`, optional
+        Keyword arguments of `saturation.applySaturationCorrection` (``minStars``, ``binPx``,
+        ``minPerBin``, ``maxStep``, ``maxRadius``).
 
     Returns
     -------
     mosaic : `dict`
         ``data``, ``model``, ``resid``, ``residSigma``, ``var``, ``bad``, ``tile`` (tile index map, -1 = not
-        fitted), ``x0``, ``y0``, ``tiles`` (names), ``interiors``, ``catalog`` and ``warnings``
-        (tiles whose PSF width or flux errors stand out, `tileWarnings`).
+        fitted), ``x0``, ``y0``, ``tiles`` (names), ``interiors``, ``catalog``, ``warnings``
+        (tiles whose PSF width or flux errors stand out, `tileWarnings`) and ``satCorrection``
+        (the correction's summary, `saturation.applySaturationCorrection`).
 
     Raises
     ------
@@ -1360,8 +1383,11 @@ def stitchTiles(outDir="detector_run", mosaicName="detector_mosaic.fits",
     catalog = vstack(cats, metadata_conflicts="silent") if cats else Table()
     if len(catalog):
         catalog["id"] = np.arange(len(catalog))
+    satInfo = _saturationCorrection(catalog, out["bad"] | (out["tile"] < 0), gx0, gy0, outDir,
+                                    satCorrection, satCorrectionKw, verbose)
     warn = tileWarnings(cats, fwhms, names)
-    out.update(x0=gx0, y0=gy0, tiles=names, interiors=interiors, catalog=catalog, warnings=warn)
+    out.update(x0=gx0, y0=gy0, tiles=names, interiors=interiors, catalog=catalog, warnings=warn,
+               satCorrection=satInfo)
     hdr = fits.Header()
     hdr["X0"], hdr["Y0"] = gx0, gy0
     hdr["NTILES"] = len(files)
@@ -1382,6 +1408,41 @@ def stitchTiles(outDir="detector_run", mosaicName="detector_mosaic.fits",
         print(f"WARNING: {len(warn)} tile(s) stand out -- check their logs (logs/<tile>.log):\n  "
               + "\n  ".join(warn))
     return out
+
+
+def _saturationCorrection(catalog, bad, x0, y0, outDir, enabled, kw, verbose):
+    """Run `saturation.applySaturationCorrection` for `stitchTiles`; never fails the stitch."""
+    from .saturation import SAT_CORRECTION_FILE, applySaturationCorrection
+    path = os.path.join(outDir, SAT_CORRECTION_FILE)
+    if os.path.exists(path):
+        os.remove(path)                       # a curve from an earlier stitch would be stale
+    if not len(catalog):
+        return None
+    try:
+        if enabled:
+            info = applySaturationCorrection(catalog, bad, x0, y0, verbose=verbose, **(kw or {}))
+        else:
+            info = applySaturationCorrection(catalog, bad, x0, y0, verbose=False, minStars=np.inf)
+            catalog.meta["SATCORR"] = "not applied: switched off"
+            if verbose:
+                print("saturated-star correction switched off")
+    except Exception as e:                     # the stitch must not fail because of it
+        print(f"saturated-star correction failed ({type(e).__name__}: {e}) -- psfMagCorr = psfMag")
+        n = len(catalog)
+        catalog["satRadius"] = np.full(n, np.nan)
+        catalog["satCorr"] = np.zeros(n)
+        catalog["satCorrApplied"] = np.zeros(n, bool)
+        catalog["psfMagCorr"] = np.asarray(catalog["psfMag"], float)
+        catalog.meta["SATCORR"] = f"not applied: failed ({type(e).__name__})"
+        return None
+    if info["applied"]:
+        with open(path, "w") as fh:
+            fh.write("# saturated-star correction of this detector: "
+                     "psfMagCorr = psfMag - deltaMag(satRadius)\n"
+                     "radiusPx,deltaMag,nStars\n")
+            for c, m, k in zip(info["centres"], info["medians"], info["counts"]):
+                fh.write(f"{c:.3f},{m:.5f},{k}\n")
+    return info
 
 
 def loadMosaic(outDir="detector_run", mosaicName="detector_mosaic.fits",

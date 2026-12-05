@@ -41,7 +41,7 @@ except ImportError:
     validate = None
 
 MODULES = ["adaptive", "detector", "fastKernels", "fitLib", "gaiaCatalog", "photometry",
-           "pipeline", "plotting", "session", "sourcePlots", "stagePlots"]
+           "pipeline", "plotting", "saturation", "session", "sourcePlots", "stagePlots"]
 IGNORE = {"SA01", "EX01", "SS06", "GL01", "ES01", "RT02", "SS05", "GL02"}
 
 

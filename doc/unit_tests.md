@@ -4,7 +4,7 @@ Every unit test in `tests/`: what it checks, what it feeds in, and what it must 
 pass.  How to run them and read the results is in the
 [pipeline guide](pipeline_guide.md#unit-tests-running-them-and-checking-the-results).
 
-The suite has **176 tests in 15 files**.  Without the Rubin stack 174 run and the 2 in
+The suite has **184 tests in 16 files**.  Without the Rubin stack 182 run and the 2 in
 `test_fastStampsStack.py` are skipped; `testCxxEqualsNumpy` is also skipped if the C++ extension
 was not built, and the `test_sparseSolver.py` solver tests if it was built without the
 sparse solver.  `test_docstrings.py` checks that this page lists every test and that the
@@ -23,6 +23,7 @@ sparse solver.  `test_docstrings.py` checks that this page lists every test and 
 - [test_sourcePlots.py](#test_sourceplotspy): per-source cutouts
 - [test_stagePlots.py](#test_stageplotspy): stage plots and pass-to-pass comparison
 - [test_detector.py](#test_detectorpy): whole-detector tiling, stitching and plots
+- [test_saturation.py](#test_saturationpy): the Gaia-calibrated saturated-star correction
 - [test_compat.py](#test_compatpy): old (snake_case) names still work
 - [test_runPlots.py](#test_runplotspy): every plot of a run, the detector PSF and chosen tiles
 - [test_docstrings.py](#test_docstringspy): documentation checks
@@ -291,7 +292,7 @@ real code.
 | --- | --- | --- | --- |
 | `TileSpecTestCase.testPartition` | Tile interiors cover the detector exactly once | 4 detector / tile sizes incl. LSSTCam 4072 × 4000 with 400 px tiles | every pixel in exactly one tile; 110 tiles for LSSTCam |
 | `TileSpecTestCase.testRegion` | Only tiles overlapping a region; tile names | region in a 600 × 500 detector | one tile at (200, 0); name "x0200_y0000_200x167" |
-| `FitStitchTestCase.testTasksResumeAndStitch` | Slurm-style task split, restart, stitch | 2 tasks of 9 tiles, then a rerun | tasks share the 9 tiles without overlap; rerun refits nothing; mosaic data and model equal the inputs; residual/σ spread ≈ 1; every star once with the right flux; files reload |
+| `FitStitchTestCase.testTasksResumeAndStitch` | Slurm-style task split, restart, stitch | 2 tasks of 9 tiles, then a rerun | tasks share the 9 tiles without overlap; rerun refits nothing; mosaic data and model equal the inputs; residual/σ spread ≈ 1; every star once with the right flux; files reload; the catalogue has the saturated-star columns with `SATCORR` "not applied" (nothing saturated), `psfMagCorr` = `psfMag`, no `saturation_correction.csv`; `satCorrection=False` gives "not applied: switched off" |
 | `FitStitchTestCase.testRegionAndGaps` | A partial run | only the corner tile | 1 file; mosaic 200 × 167 px |
 | `FitStitchTestCase.testFailingTileDoesNotStopTask` | One failing tile | one tile raises an error | the other 8 written; the gap marked in the TILE map |
 | `FitStitchTestCase.testParallelWorkersSameAsSerial` | `fitTiles(nJobs=3)`: tiles fitted in forked worker processes | the synthetic 3 x 3-tile detector, one tile raising an error | 8 tile files and 9 logs; a rerun fits only the failed tile; the stitched model, tile map and catalogue equal a serial run's |
@@ -330,6 +331,24 @@ real code.
 | `FitStitchTestCase.testResidualImages` | Tile files and the mosaic carry the residual images | the corner tile; its stitched mosaic | tiles have DATA, MODEL, RESIDUAL, RESIDUAL_SIGMA, VARIANCE, BAD; RESIDUAL = DATA − MODEL and RESIDUAL_SIGMA = RESIDUAL / √VARIANCE; the mosaic has RESIDUAL_SIGMA with scatter ≈ 1; `loadMosaic` / `loadTile` return `residSigma` |
 | `FitStitchTestCase.testOldTilesGetResiduals` | Tiles written by older versions (no residual images) are upgraded without refitting | the corner tile with RESIDUAL / RESIDUAL_SIGMA removed | `addTileResiduals` rewrites it once (a second call changes nothing), the extensions are in order, and stitching still works |
 | `FitStitchTestCase.testCli` | `crowdDetector.py stitch` and `plot` | fitted tiles | both return 0; `detector_view.png` written |
+
+## test_saturation.py
+
+The saturated-star correction of `stitchTiles` (`saturation.py`).  Synthetic catalogues:
+faint unsaturated Gaia stars with a known colour term, and saturated stars on masked disks of
+known radius (5-14 px) whose magnitudes carry a known radius-dependent error (+0.2 mag at 6 px
+rising by 0.05 mag/px, then a jump to -0.2 mag at 12 px, like detector 116).
+
+| Test | What it checks | Input | Passes when |
+| --- | --- | --- | --- |
+| `ExcludedRadiusTestCase.testDisk` | `excludedRadius` measures where the usable pixels start | masked disks of radius 3, 6, 10 px | the radius to 0.75 px |
+| `ExcludedRadiusTestCase.testTrailAndNeighbourIgnored` | The median over directions ignores a bleed trail and a neighbour | a 6 px disk, then a masked column through it and a 4 px disk touching it | the same radius to 0.5 px |
+| `ExcludedRadiusTestCase.testUnmaskedCentreAndOffset` | A star on usable pixels; the mask's origin | a star away from the disk; the disk with the mask at (1000, 2000) | 0; the same radius |
+| `CurveTestCase.testCurveStopsAtTheJump` | `correctionCurve` stops before the jump | 3000 stars of the synthetic error | last bin between 11 and 12 px; medians within 0.03 mag of the truth; >= 10 stars each |
+| `CurveTestCase.testCurveLimits` | `maxRadius`, `maxGap`, too few stars | evenly filled bins; one or two thin bins; 2 stars | no bin beyond 7 px; one thin bin bridged (two bins), not with `maxGap=0`; two thin bins end the curve; no curve from 2 stars |
+| `CurveTestCase.testColourResiduals` | `gaiaColourResiduals` removes the colour term | the synthetic catalogue; then 10 stars | faint residuals median < 0.01, scatter < 0.03 mag; too few stars: no fit, all NaN |
+| `ApplyTestCase.testRecoversTheError` | `applySaturationCorrection` corrects the error, and only it | 500 saturated, 400 faint stars | applied; `psfMag` unchanged; > 60% of the saturated stars corrected and no unsaturated one; their corrected Gaia residual within 0.03 mag of 0 (from > 0.2); no star beyond the jump corrected; `psfMagCorr` = `psfMag` where not corrected; `SATCORR`, `SATNAPP`, `SATRMAX` <= 12.5 |
+| `ApplyTestCase.testNotAppliedWithoutEnoughStarsOrGaia` | Nothing corrected with too few stars or no Gaia | 20 saturated stars; no Gaia columns | not applied, `SATCORR` "not applied ..."; the four columns still there with `psfMagCorr` = `psfMag`; reason "no Gaia columns" |
 
 ## test_compat.py
 

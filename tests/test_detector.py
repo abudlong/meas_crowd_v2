@@ -449,6 +449,16 @@ class FitStitchTestCase(unittest.TestCase):
         m2 = det.loadMosaic(self.out)
         np.testing.assert_array_equal(m2["tile"], m["tile"])
         self.assertEqual(len(m2["catalog"]), len(cat))
+        # the saturated-star columns are always written (nothing saturated here: no correction)
+        for c in ("satRadius", "satCorr", "satCorrApplied", "psfMagCorr"):
+            self.assertIn(c, m2["catalog"].colnames)
+        self.assertTrue(m2["catalog"].meta["SATCORR"].startswith("not applied"))
+        np.testing.assert_array_equal(np.asarray(m2["catalog"]["psfMagCorr"]),
+                                      np.asarray(m2["catalog"]["psfMag"]))
+        self.assertFalse(os.path.exists(os.path.join(self.out, "saturation_correction.csv")))
+        m3 = det.stitchTiles(self.out, verbose=False, satCorrection=False)
+        self.assertEqual(m3["catalog"].meta["SATCORR"], "not applied: switched off")
+        self.assertFalse(m3["satCorrection"]["applied"])
 
     def testRegionAndGaps(self):
         files = self._fit(region=(0, 150, 0, 150))                  # only the corner tile

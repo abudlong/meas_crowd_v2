@@ -135,6 +135,26 @@ Added by `fitTiles` (tile catalogues) and kept in `detector_catalog.fits`.
 Each tile is fitted on its own, so `GAIAOFF` and `gaiaDmagRel` are per tile; for detector-wide
 work recompute the offset from `gaiaDmag` over the whole catalogue.
 
+### Saturated-star correction columns
+
+Added by `stitchTiles` to `detector_catalog.fits` only (not to the tile catalogues); see
+`saturation.py`.  A saturated star (`bcNSatCore > 0`) is fitted from the pixels outside its
+masked core, and its magnitude is wrong by an amount that depends on the radius where those
+pixels start, because the PSF model's profile is wrong there (on detector 116 too bright at
+6-12 px, too faint beyond the 25 px kernel's edge).  `stitchTiles` measures that error against
+Gaia on the detector's own saturated stars (after the colour term fitted to the faint ones) as a
+curve of the radius, and subtracts it.  The curve stops before a gap in the stars or a jump
+(> 0.3 mag between neighbouring 0.5 px bins); stars beyond it are not corrected.  It is written to
+`saturation_correction.csv` in the run directory.  With fewer than 50 saturated Gaia stars nothing
+is corrected.  Stitching an existing run again adds these columns without refitting.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `satRadius` | float | px | Saturated stars: median over 32 directions of the distance to the first usable pixel of the fit's bad-pixel mask (so a bleed trail or a saturated neighbour in a few directions does not count); NaN for unsaturated stars |
+| `satCorr` | float | mag | Correction subtracted (0 where not applied) |
+| `satCorrApplied` | bool | – | The correction was applied (saturated, with `satRadius` inside the curve's range) |
+| `psfMagCorr` | float | mag (AB) | `psfMag − satCorr`: use it instead of `psfMag` for bright stars.  `psfMag` itself is kept as fitted |
+
 ## Header keywords (table metadata)
 
 In memory these are `phot.meta[...]`; in the tile and detector FITS files the long names are
@@ -151,6 +171,10 @@ shortened to 8-character keywords.
 | `GAIANOFF` | `GAIANOFF` | – | Number of stars that set `GAIAOFF` |
 | `GAIAUNM` | `GAIAUNM` | – | Gaia stars in the fitted area without a matched source |
 | `GAIASYS` | `GAIASYS` | – | System of `gaiaG` (Vega from the Gaia archive, or AB from the reference catalogue) |
+| `SATCORR` | `SATCORR` | – | `detector_catalog.fits`: `applied`, or `not applied: <reason>` |
+| `SATNCAL` | `SATNCAL` | – | Saturated Gaia stars the correction curve was measured on |
+| `SATNAPP` | `SATNAPP` | – | Saturated stars corrected |
+| `SATRMIN`, `SATRMAX` | same | px | `satRadius` range corrected (only when applied) |
 
 The tile files' primary header also has `X0`, `Y0` (fit-box origin), `IX0`, `IY0`, `IX1`, `IY1`
 (interior, inclusive), `TILE`, `VISIT`, `DETECTOR` and `SECONDS` (fit time).
