@@ -2605,11 +2605,11 @@ Distance from each position to the first usable pixel, as the median over direct
 
 ### saturation.correctionCurve
 
-`correctionCurve(radius, delta, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1)`
+`correctionCurve(radius, delta, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1, minRadius=1.0)`
 
 Binned median of ``delta`` against ``radius``, over the radii where it is well measured.
 
-Starting at the smallest radius, bins are kept while each has at least ``minPerBin`` stars, differs from the previous kept bin by at most ``maxStep`` and lies within ``maxRadius``.  Up to ``maxGap`` thin bins in a row are skipped (the curve is interpolated across them); a longer gap, a larger step or ``maxRadius`` ends the curve (on det 116 the 1 mag jump at the 25 px kernel's edge, 12-13 px, where a small error in the radius gives a large error in the correction).
+Starting at the smallest radius, bins are kept while each has at least ``minPerBin`` stars, differs from the previous kept bin by at most ``maxStep`` and lies within ``maxRadius``.  Up to ``maxGap`` thin bins in a row are skipped (the curve is interpolated across them); a longer gap, a larger step or ``maxRadius`` ends the curve (on det 116 the 1 mag jump at the 25 px kernel's edge, 12-13 px, where a small error in the radius gives a large error in the correction).  Stars with a radius below ``minRadius`` (centre not masked: nothing excluded) are left out, so they cannot start a curve that the gap after them then ends (35 such stars on det 116 r).
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -2619,6 +2619,7 @@ Starting at the smallest radius, bins are kept while each has at least ``minPerB
 | `maxStep` | `float`, optional | Largest change between neighbouring bins [mag]. |
 | `maxRadius` | `float`, optional | Largest bin centre [px] (None = no limit). |
 | `maxGap` | `int`, optional | Thin bins in a row that are skipped rather than ending the curve. |
+| `minRadius` | `float`, optional | Smallest radius used [px]. |
 
 | Returns | Type | Description |
 | --- | --- | --- |
@@ -2627,7 +2628,7 @@ Starting at the smallest radius, bins are kept while each has at least ``minPerB
 
 ### saturation.applySaturationCorrection
 
-`applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1, verbose=True)`
+`applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1, minRadius=1.0, verbose=True)`
 
 Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catalogue.
 
@@ -2637,7 +2638,7 @@ Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catal
 | `bad` | `numpy.ndarray` | Bad-pixel mask of the fit (non-zero = excluded), e.g. the mosaic's BAD image. |
 | `x0, y0` | `int`, optional | Coordinates of ``bad[0, 0]``. |
 | `minStars` | `int`, optional | Saturated Gaia stars needed to measure the curve; with fewer, nothing is corrected. |
-| `binPx, minPerBin, maxStep, maxRadius, maxGap` | optional | See `correctionCurve`. |
+| `binPx, minPerBin, maxStep, maxRadius, maxGap, minRadius` | optional | See `correctionCurve`. |
 | `verbose` | `bool`, optional | Print a summary. |
 
 | Returns | Type | Description |

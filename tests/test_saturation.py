@@ -125,6 +125,11 @@ class CurveTestCase(unittest.TestCase):
         self.assertEqual(len(sat.correctionCurve(r1, np.zeros(r1.size), maxGap=0)[0]), 1)
         r2 = np.repeat([5.25, 6.75], 20)
         self.assertEqual(len(sat.correctionCurve(r2, np.zeros(r2.size))[0]), 1)
+        # stars whose centre is not masked (radius 0) do not start a curve that the gap then ends
+        r3 = np.r_[np.zeros(35), np.repeat([5.75, 6.25, 6.75], 20)]
+        c, _, _ = sat.correctionCurve(r3, np.r_[np.full(35, -0.1), np.full(60, 0.2)])
+        np.testing.assert_allclose(c, [5.75, 6.25, 6.75])
+        self.assertEqual(len(sat.correctionCurve(r3, np.zeros(r3.size), minRadius=0)[0]), 1)
         c, m, n = sat.correctionCurve([5.0, 6.0], [0.1, 0.2])  # too few stars per bin
         self.assertEqual((len(c), len(m), len(n)), (0, 0, 0))
 

@@ -144,7 +144,7 @@ pixels start, because the PSF model's profile is wrong there (on detector 116 to
 6-12 px, too faint beyond the 25 px kernel's edge).  `stitchTiles` measures that error against
 Gaia on the detector's own saturated stars (after the colour term fitted to the faint ones) as a
 curve of the radius, and subtracts it.  The curve stops before a gap in the stars or a jump
-(> 0.3 mag between neighbouring 0.5 px bins); stars beyond it are not corrected.  It is written to
+(> 0.3 mag between neighbouring 0.5 px bins); stars beyond it are not corrected, nor are those whose centre is not masked (`satRadius` < 1 px).  It is written to
 `saturation_correction.csv` in the run directory.  With fewer than 50 saturated Gaia stars nothing
 is corrected.  Stitching an existing run again adds these columns without refitting.
 

@@ -162,14 +162,17 @@ def gaiaColourResiduals(cat, fitMag=(16.5, 19.0), minSnr=50.0, order=3, bprpRang
     return delta, coef
 
 
-def correctionCurve(radius, delta, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1):
+def correctionCurve(radius, delta, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1,
+                    minRadius=1.0):
     """Binned median of ``delta`` against ``radius``, over the radii where it is well measured.
 
     Starting at the smallest radius, bins are kept while each has at least ``minPerBin`` stars,
     differs from the previous kept bin by at most ``maxStep`` and lies within ``maxRadius``.  Up to
     ``maxGap`` thin bins in a row are skipped (the curve is interpolated across them); a longer gap,
     a larger step or ``maxRadius`` ends the curve (on det 116 the 1 mag jump at the 25 px kernel's edge,
-    12-13 px, where a small error in the radius gives a large error in the correction).
+    12-13 px, where a small error in the radius gives a large error in the correction).  Stars with
+    a radius below ``minRadius`` (centre not masked: nothing excluded) are left out, so they cannot
+    start a curve that the gap after them then ends (35 such stars on det 116 r).
 
     Parameters
     ----------
@@ -185,6 +188,8 @@ def correctionCurve(radius, delta, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadi
         Largest bin centre [px] (None = no limit).
     maxGap : `int`, optional
         Thin bins in a row that are skipped rather than ending the curve.
+    minRadius : `float`, optional
+        Smallest radius used [px].
 
     Returns
     -------
@@ -195,7 +200,7 @@ def correctionCurve(radius, delta, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadi
     """
     r = np.asarray(radius, float)
     d = np.asarray(delta, float)
-    good = np.isfinite(r) & np.isfinite(d)
+    good = np.isfinite(r) & np.isfinite(d) & (r >= minRadius)
     r, d = r[good], d[good]
     empty = (np.array([]), np.array([]), np.array([], int))
     if not len(r):
@@ -223,7 +228,7 @@ def correctionCurve(radius, delta, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadi
 
 
 def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minPerBin=10,
-                              maxStep=0.3, maxRadius=None, maxGap=1, verbose=True):
+                              maxStep=0.3, maxRadius=None, maxGap=1, minRadius=1.0, verbose=True):
     """Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catalogue.
 
     Parameters
@@ -237,7 +242,7 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minP
         Coordinates of ``bad[0, 0]``.
     minStars : `int`, optional
         Saturated Gaia stars needed to measure the curve; with fewer, nothing is corrected.
-    binPx, minPerBin, maxStep, maxRadius, maxGap : optional
+    binPx, minPerBin, maxStep, maxRadius, maxGap, minRadius : optional
         See `correctionCurve`.
     verbose : `bool`, optional
         Print a summary.
@@ -278,7 +283,7 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minP
             info["reason"] = f"{int(calib.sum())} saturated Gaia stars (< {minStars})"
         else:
             c, m, k = correctionCurve(radius[calib], delta[calib], binPx, minPerBin, maxStep,
-                                      maxRadius, maxGap)
+                                      maxRadius, maxGap, minRadius)
             info.update(centres=c, medians=m, counts=k)
             if len(c) < 2:
                 info["reason"] = "the curve has fewer than 2 bins"
