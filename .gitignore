@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+# scons build products
+.sconf_temp/
+.sconsign.dblite
+config.log
+build/
+*.os
+*.so
+python/lsst/meas/crowd/version.py
+*.dist-info/
+tests/.tests/
