@@ -1438,10 +1438,12 @@ def _saturationCorrection(catalog, bad, x0, y0, outDir, enabled, kw, verbose):
     if info["applied"]:
         with open(path, "w") as fh:
             fh.write("# saturated-star correction of this detector: "
-                     "psfMagCorr = psfMag - deltaMag(satRadius)\n"
-                     "radiusPx,deltaMag,nStars\n")
-            for c, m, k in zip(info["centres"], info["medians"], info["counts"]):
-                fh.write(f"{c:.3f},{m:.5f},{k}\n")
+                     "psfMagCorr = psfMag - deltaMag(satRadius), interpolated between bins; "
+                     f"colour term on {info['fitMag'][0]:.2f} < psfMag < {info['fitMag'][1]:.2f}\n"
+                     "radiusPx,deltaMag,errMag,nStars,rLo,rHi\n")
+            for c, m, e, k, (lo, hi) in zip(info["centres"], info["medians"], info["errors"],
+                                            info["counts"], info["edges"]):
+                fh.write(f"{c:.3f},{m:.5f},{e:.5f},{k},{lo:.2f},{hi:.2f}\n")
     return info
 
 

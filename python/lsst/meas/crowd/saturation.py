@@ -36,8 +36,9 @@ Here that curve is measured on each detector against Gaia and taken out:
    core covers few directions, so it does not count);
 2. `gaiaColourResiduals`: ``psfMag - G - f(BP - RP)`` with the colour term ``f`` fitted to the
    unsaturated stars, so the faint stars sit at 0;
-3. `correctionCurve`: the binned median of that against the radius, over the radii where it is
-   well measured (enough stars per bin, no jump between bins);
+3. `correctionCurve`: the median of that against the radius in adaptive bins (each wide enough
+   for its median to be known to 0.05 mag, from the stars' own scatter), over the radii where it
+   is well measured (no gap, no jump larger than the bins' uncertainties and the curve's trend);
 4. `applySaturationCorrection`: ``psfMagCorr = psfMag - curve(satRadius)`` for every saturated star
    inside that range (Gaia match or not).  ``psfMag`` itself is not changed.
 
@@ -107,8 +108,9 @@ def _col(t, name, default=np.nan, dtype=float):
             else np.full(len(t), default, dtype))
 
 
-def gaiaColourResiduals(cat, fitMag=(16.5, 19.0), minSnr=50.0, order=3, bprpRange=(0.0, 3.0),
-                        clip=3.0, magColumn="psfMag"):
+def gaiaColourResiduals(cat, fitMag=None, minSnr=50.0, order=3, bprpRange=(0.0, 3.0),
+                        clip=3.0, magColumn="psfMag", satMargin=1.0, fitWidth=2.5, minFitStars=100,
+                        returnRange=False):
     """``mag - G - f(BP - RP)``, with the colour term fitted to the unsaturated stars.
 
     Parameters
@@ -117,7 +119,12 @@ def gaiaColourResiduals(cat, fitMag=(16.5, 19.0), minSnr=50.0, order=3, bprpRang
         Catalogue with ``gaiaMatch``, ``gaiaG``, ``gaiaBpRp``, ``psfSnr``, ``bcNSatCore`` and
         ``magColumn`` (``extended`` if present).
     fitMag : `tuple` [`float`, `float`], optional
-        Magnitude range (of ``magColumn``) of the stars the colour term is fitted to.
+        Magnitude range (of ``magColumn``) of the stars the colour term is fitted to.  None: from
+        this catalogue's own saturation level, ``satMargin`` fainter than the faintest saturated
+        stars (95th percentile of their ``psfMag``) and ``fitWidth`` wide, or longer until it holds
+        ``minFitStars`` usable stars (or all there are), and starting brighter if fewer than that
+        are fainter than the start; (16.5, 19) on det 116 r was close to that.
+        Without saturated stars, the brightest unsaturated stars set the start.
     minSnr : `float`, optional
         Their smallest ``psfSnr``.
     order : `int`, optional
@@ -128,6 +135,12 @@ def gaiaColourResiduals(cat, fitMag=(16.5, 19.0), minSnr=50.0, order=3, bprpRang
         Sigma clipping of the fit (three rounds, robust sigma).
     magColumn : `str`, optional
         The magnitude compared.
+    satMargin, fitWidth : `float`, optional
+        See ``fitMag`` [mag].
+    minFitStars : `int`, optional
+        See ``fitMag``.
+    returnRange : `bool`, optional
+        Also return the magnitude range used.
 
     Returns
     -------
@@ -135,6 +148,8 @@ def gaiaColourResiduals(cat, fitMag=(16.5, 19.0), minSnr=50.0, order=3, bprpRang
         Per row (NaN without a Gaia match, colour or magnitude).
     coef : `numpy.ndarray` or `None`
         The colour term (``numpy.polyval`` order); None if fewer than 20 stars were usable.
+    fitMag : `tuple` [`float`, `float`]
+        The magnitude range used (only with ``returnRange``).
     """
     match = _col(cat, "gaiaMatch", False, bool)
     G, bprp, mag = _col(cat, "gaiaG"), _col(cat, "gaiaBpRp"), _col(cat, magColumn)
@@ -143,10 +158,27 @@ def gaiaColourResiduals(cat, fitMag=(16.5, 19.0), minSnr=50.0, order=3, bprpRang
     if "extended" in cat.colnames:
         ok &= ~np.asarray(cat["extended"], bool)
     sat = _col(cat, "bcNSatCore", 0, int) > 0
+    if fitMag is None:
+        refMag = _col(cat, "psfMag")
+        satMags = refMag[sat & np.isfinite(refMag)]
+        if len(satMags) >= 5:
+            start = float(np.percentile(satMags, 95)) + satMargin
+        else:
+            unsat = refMag[~sat & np.isfinite(refMag)]
+            start = float(np.percentile(unsat, 1)) + satMargin if len(unsat) else -np.inf
+        allUsable = np.sort(refMag[ok & ~sat & np.isfinite(refMag) & (_col(cat, "psfSnr", np.inf) >= minSnr)])
+        if len(allUsable) >= minFitStars and (allUsable > start).sum() < minFitStars:
+            start = float(allUsable[-minFitStars]) - 1e-6     # brighter, to leave enough stars
+        usable = allUsable[allUsable > start]
+        end = start + fitWidth
+        if (usable < end).sum() < minFitStars and len(usable):
+            end = float(usable[min(minFitStars, len(usable)) - 1]) + 1e-6   # longer, to hold enough
+        fitMag = (start, end)
+    fitMag = (float(fitMag[0]), float(fitMag[1]))
     fit = ok & ~sat & (mag > fitMag[0]) & (mag < fitMag[1]) & (_col(cat, "psfSnr", np.inf) >= minSnr)
     delta = np.full(len(cat), np.nan)
     if fit.sum() < 20:
-        return delta, None
+        return (delta, None, fitMag) if returnRange else (delta, None)
     xs, ys = bprp[fit], (mag - G)[fit]
     keep = np.ones(len(xs), bool)
     coef = np.polyfit(xs, ys, order)
@@ -159,76 +191,164 @@ def gaiaColourResiduals(cat, fitMag=(16.5, 19.0), minSnr=50.0, order=3, bprpRang
             break
         coef = np.polyfit(xs[keep], ys[keep], order)
     delta[ok] = (mag - G - np.polyval(coef, bprp))[ok]
-    return delta, coef
+    return (delta, coef, fitMag) if returnRange else (delta, coef)
 
 
-def correctionCurve(radius, delta, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1,
-                    minRadius=1.0):
-    """Binned median of ``delta`` against ``radius``, over the radii where it is well measured.
+def _medianErr(d):
+    """Median of ``d`` and its standard error (1.2533 x robust sigma / sqrt(n))."""
+    med = float(np.median(d))
+    sig = 1.4826 * float(np.median(np.abs(d - med)))
+    return med, 1.2533 * sig / np.sqrt(len(d))
 
-    Starting at the smallest radius, bins are kept while each has at least ``minPerBin`` stars,
-    differs from the previous kept bin by at most ``maxStep`` and lies within ``maxRadius``.  Up to
-    ``maxGap`` thin bins in a row are skipped (the curve is interpolated across them); a longer gap,
-    a larger step or ``maxRadius`` ends the curve (on det 116 the 1 mag jump at the 25 px kernel's edge,
-    12-13 px, where a small error in the radius gives a large error in the correction).  Stars with
-    a radius below ``minRadius`` (centre not masked: nothing excluded) are left out, so they cannot
-    start a curve that the gap after them then ends (35 such stars on det 116 r).
+
+def correctionCurve(radius, delta, cellPx=0.5, targetErr=None, targetFrac=0.2, minTargetErr=0.02,
+                    minPerBin=8, maxBinPx=None, widthFactor=3.0, nSigma=4.0, stepFactor=2.5,
+                    maxRadius=None, minRadius=1.0):
+    """Median of ``delta`` against ``radius`` in adaptive bins, over the radii where it is well measured.
+
+    Every threshold comes from the data:
+
+    - **Bin width.**  Bins are made of cells of ``cellPx`` (the resolution of `excludedRadius`).
+      Starting at the smallest radius, each bin takes cells until the standard error of its median
+      (from the stars' own robust scatter) is below ``targetErr``, with at least ``minPerBin``
+      stars.  A detector with many saturated stars gets narrow bins, one with few gets wide ones.
+    - **Precision.**  ``targetErr`` (None) is ``targetFrac`` of the effect being corrected: the
+      median absolute ``delta`` of these stars (at least ``minTargetErr``).  A detector where the
+      saturated stars are 0.4 mag off is binned to 0.08 mag, one where they are 0.1 mag off to
+      0.02 mag.
+    - **Gaps.**  A bin that would have to be wider than ``maxBinPx`` is a gap: before the first two
+      bins its cells are skipped (and a lone bin before it is dropped as a stray clump), after them
+      the curve ends (too few stars to follow it).  ``maxBinPx``
+      (None) is ``widthFactor`` times the width an average bin needs at this detector's density of
+      stars (stars per px over the radii covered, and the number of stars that the scatter of all of
+      them and ``targetErr`` call for): about 1 px on det 116 r, 3-4 px in g.
+    - **No bin across a discontinuity.**  A bin stops growing before a cell whose stars' median
+      differs from the bin's by more than ``nSigma`` standard errors.
+    - **Jumps.**  The curve ends before the first step between neighbouring bins that is larger than
+      ``nSigma`` times their combined standard error and ``stepFactor`` times every other step the
+      curve takes in the same direction.  On det 116 r that is the 0.9 mag drop at the 25 px
+      kernel's edge (12 px), where a small error in the radius gives a large error in the
+      correction (no other step down is larger than 0.1 mag); a smooth rise, however steep, is made
+      of several similar steps, so none of them stands out.  A jump right after the first bin means
+      that bin is the odd one out: it is dropped instead.
+
+    Stars with a radius below ``minRadius`` (centre not masked: nothing excluded) are left out.
 
     Parameters
     ----------
     radius, delta : array-like
         Per star (non-finite values are ignored).
-    binPx : `float`, optional
-        Bin width [px].
+    cellPx : `float`, optional
+        Width of the cells bins are made of [px].
+    targetErr : `float`, optional
+        Standard error of a bin's median to reach [mag]; None: from the data (see above).
+    targetFrac, minTargetErr : `float`, optional
+        See ``targetErr``.
     minPerBin : `int`, optional
-        Stars a bin needs.
-    maxStep : `float`, optional
-        Largest change between neighbouring bins [mag].
+        Fewest stars in a bin (the scatter of fewer is not trusted).
+    maxBinPx : `float`, optional
+        Widest bin [px]; one that would need more is a gap.  None: from the data (see above).
+    widthFactor : `float`, optional
+        See ``maxBinPx``.
+    nSigma : `float`, optional
+        A jump is larger than this many combined standard errors ...
+    stepFactor : `float`, optional
+        ... and than this many times any other step in the same direction.
     maxRadius : `float`, optional
         Largest bin centre [px] (None = no limit).
-    maxGap : `int`, optional
-        Thin bins in a row that are skipped rather than ending the curve.
     minRadius : `float`, optional
         Smallest radius used [px].
 
     Returns
     -------
     centres, medians : `numpy.ndarray`
-        The curve (empty if no bin qualifies).
+        The curve: median radius and median ``delta`` of each bin (empty if no bin qualifies).
     counts : `numpy.ndarray`
         Stars per bin.
+    errors : `numpy.ndarray`
+        Standard error of each median [mag].
+    edges : `numpy.ndarray`
+        (n, 2) radius range of each bin [px].
     """
     r = np.asarray(radius, float)
     d = np.asarray(delta, float)
     good = np.isfinite(r) & np.isfinite(d) & (r >= minRadius)
     r, d = r[good], d[good]
-    empty = (np.array([]), np.array([]), np.array([], int))
-    if not len(r):
-        return empty
-    lo = np.floor(r.min() / binPx) * binPx
-    c, m, n = [], [], []
-    gap = 0
-    for b in np.arange(lo, r.max() + binPx, binPx):
-        s = (r >= b) & (r < b + binPx)
-        centre = b + binPx / 2
-        if s.sum() < minPerBin:
-            if c:               # before the first bin, keep looking; after it, allow maxGap
-                gap += 1
-                if gap > maxGap:
-                    break
-            continue
-        gap = 0
-        med = float(np.median(d[s]))
-        if (maxRadius is not None and centre > maxRadius) or (m and abs(med - m[-1]) > maxStep):
+    out = dict(c=[], m=[], n=[], e=[], lo=[], hi=[])
+    if len(r):
+        if targetErr is None:
+            targetErr = max(targetFrac * float(np.median(np.abs(d))), minTargetErr)
+        cell0 = np.floor(r.min() / cellPx) * cellPx
+        nCells = int(np.floor((r.max() - cell0) / cellPx)) + 1
+        idx = np.clip(((r - cell0) / cellPx).astype(int), 0, nCells - 1)
+        if maxBinPx is None:
+            _, errAll = _medianErr(d)
+            nNeeded = max(minPerBin, (errAll * np.sqrt(len(d)) / targetErr) ** 2)
+            span = max(float(np.percentile(r, 95) - np.percentile(r, 5)), cellPx)
+            maxBinPx = widthFactor * nNeeded / (len(d) / span)
+        maxCells = max(1, int(np.ceil(maxBinPx / cellPx - 1e-9)))
+        k = 0
+        while k < nCells:
+            found = None
+            for w in range(1, min(maxCells, nCells - k) + 1):
+                s = (idx >= k) & (idx < k + w)
+                if w > 1 and s.sum() >= 2:
+                    prev = (idx >= k) & (idx < k + w - 1)
+                    new = idx == k + w - 1
+                    if prev.sum() >= 2 and new.sum() >= 1:
+                        mPrev, ePrev = _medianErr(d[prev])
+                        scat = ePrev * np.sqrt(prev.sum()) / 1.2533
+                        mNew = float(np.median(d[new]))
+                        eNew = 1.2533 * scat / np.sqrt(new.sum())
+                        if abs(mNew - mPrev) > nSigma * np.hypot(ePrev, eNew) and scat > 0:
+                            break       # the new cell does not belong with this bin
+                if s.sum() >= minPerBin:
+                    med, err = _medianErr(d[s])
+                    if err <= targetErr:
+                        found = (w, s, med, err)
+                        break
+            if found is None:
+                if len(out["c"]) >= 2:
+                    break               # a gap after the curve has started ends it
+                for key in out:         # before it (or after a lone first bin): start again
+                    out[key].clear()
+                k += 1
+                continue
+            w, s, med, err = found
+            centre = float(np.median(r[s]))
+            if maxRadius is not None and centre > maxRadius:
+                break
+            for key, v in (("c", centre), ("m", med), ("n", int(s.sum())), ("e", err),
+                           ("lo", cell0 + k * cellPx), ("hi", cell0 + (k + w) * cellPx)):
+                out[key].append(v)
+            k += w
+    c, m, n, e = (np.array(out[k_], t) for k_, t in (("c", float), ("m", float), ("n", int), ("e", float)))
+    edges = np.array([out["lo"], out["hi"]], float).T.reshape(-1, 2)
+    while len(c) >= 3:                  # cut before the first jump
+        steps = np.diff(m)
+        noise = nSigma * np.sqrt(e[1:] ** 2 + e[:-1] ** 2)
+        isJump = np.zeros(len(steps), bool)
+        for i, st in enumerate(steps):
+            same = np.delete(steps, i)
+            same = np.abs(same[np.sign(same) == np.sign(st)])
+            # compared with the largest other step in the same direction (the whole curve's
+            # typical step if there is none)
+            ref = same.max() if len(same) else float(np.median(np.abs(steps)))
+            isJump[i] = abs(st) > noise[i] and abs(st) > stepFactor * ref
+        jump = np.flatnonzero(isJump)
+        if not len(jump):
             break
-        c.append(centre)
-        m.append(med)
-        n.append(int(s.sum()))
-    return (np.array(c), np.array(m), np.array(n, int)) if c else empty
+        keep = jump[0] + 1
+        if keep >= 2:                   # the curve ends before the jump
+            c, m, n, e, edges = c[:keep], m[:keep], n[:keep], e[:keep], edges[:keep]
+            break
+        # a jump after the first bin: that bin is the odd one out; drop it and look again
+        c, m, n, e, edges = c[keep:], m[keep:], n[keep:], e[keep:], edges[keep:]
+    return c, m, n, e, edges
 
 
-def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minPerBin=10,
-                              maxStep=0.3, maxRadius=None, maxGap=1, minRadius=1.0, verbose=True):
+def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None,
+                              verbose=True):
     """Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catalogue.
 
     Parameters
@@ -241,9 +361,12 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minP
     x0, y0 : `int`, optional
         Coordinates of ``bad[0, 0]``.
     minStars : `int`, optional
-        Saturated Gaia stars needed to measure the curve; with fewer, nothing is corrected.
-    binPx, minPerBin, maxStep, maxRadius, maxGap, minRadius : optional
-        See `correctionCurve`.
+        Saturated Gaia stars needed before a curve is tried (None: no limit of its own; the curve
+        needs two bins that meet `correctionCurve`'s precision, which sets how many stars that is).
+    curveKw : `dict`, optional
+        Keyword arguments of `correctionCurve`.
+    colourKw : `dict`, optional
+        Keyword arguments of `gaiaColourResiduals`.
     verbose : `bool`, optional
         Print a summary.
 
@@ -251,11 +374,12 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minP
     -------
     info : `dict`
         ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars
-        used), ``nApplied``, ``centres``, ``medians``, ``counts`` (the curve), ``coef`` (colour
-        term), ``before`` / ``after`` (median Gaia residual of the calibration stars inside the
-        curve's range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or
+        used), ``nApplied``, ``centres``, ``medians``, ``counts``, ``errors``, ``edges`` (the
+        curve), ``coef`` and ``fitMag`` (colour term and the magnitude range it was fitted on),
+        ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's
+        range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or
         ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` /
-        ``SATRMAX`` (radius range corrected, px).
+        ``SATRMAX`` (radius range corrected, px) and ``SATFIT0`` / ``SATFIT1`` (colour-term range).
     """
     n = len(cat)
     mag = _col(cat, "psfMag")
@@ -266,29 +390,30 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minP
     corr = np.zeros(n)
     applied = np.zeros(n, bool)
     info = dict(applied=False, reason="", nCalib=0, nApplied=0, centres=np.array([]),
-                medians=np.array([]), counts=np.array([], int), coef=None, before=np.nan,
-                after=np.nan)
+                medians=np.array([]), counts=np.array([], int), errors=np.array([]),
+                edges=np.zeros((0, 2)), coef=None, fitMag=None, before=np.nan, after=np.nan)
+    c = m = np.array([])
     if not sat.any():
         info["reason"] = "no saturated stars"
     elif "gaiaG" not in cat.colnames or "gaiaMatch" not in cat.colnames:
         info["reason"] = "no Gaia columns"
     else:
-        delta, coef = gaiaColourResiduals(cat)
-        info["coef"] = coef
+        delta, coef, fitMag = gaiaColourResiduals(cat, returnRange=True, **(colourKw or {}))
+        info.update(coef=coef, fitMag=fitMag)
         calib = sat & np.isfinite(delta) & np.isfinite(radius)
         info["nCalib"] = int(calib.sum())
         if coef is None:
             info["reason"] = "too few unsaturated Gaia stars for the colour term"
-        elif calib.sum() < minStars:
+        elif minStars is not None and calib.sum() < minStars:
             info["reason"] = f"{int(calib.sum())} saturated Gaia stars (< {minStars})"
         else:
-            c, m, k = correctionCurve(radius[calib], delta[calib], binPx, minPerBin, maxStep,
-                                      maxRadius, maxGap, minRadius)
-            info.update(centres=c, medians=m, counts=k)
+            c, m, k, e, edges = correctionCurve(radius[calib], delta[calib], **(curveKw or {}))
+            info.update(centres=c, medians=m, counts=k, errors=e, edges=edges)
             if len(c) < 2:
-                info["reason"] = "the curve has fewer than 2 bins"
+                info["reason"] = (f"the curve has fewer than 2 bins ({int(calib.sum())} saturated "
+                                  "Gaia stars)")
             else:
-                rLo, rHi = c[0] - binPx / 2, c[-1] + binPx / 2
+                rLo, rHi = float(edges[0, 0]), float(edges[-1, 1])
                 use = sat & np.isfinite(radius) & (radius >= rLo) & (radius < rHi) & np.isfinite(mag)
                 corr[use] = np.interp(radius[use], c, m)
                 applied[use] = True
@@ -297,7 +422,8 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minP
                 if inCal.any():
                     info["before"] = float(np.median(delta[inCal]))
                     info["after"] = float(np.median(delta[inCal] - corr[inCal]))
-                cat.meta["SATRMIN"], cat.meta["SATRMAX"] = float(rLo), float(rHi)
+                cat.meta["SATRMIN"], cat.meta["SATRMAX"] = rLo, rHi
+                cat.meta["SATFIT0"], cat.meta["SATFIT1"] = float(fitMag[0]), float(fitMag[1])
     cat["satRadius"] = radius
     cat["satCorr"] = corr
     cat["satCorrApplied"] = applied
@@ -308,10 +434,11 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minP
     if verbose:
         if info["applied"]:
             print(f"saturated-star correction: curve from {info['nCalib']} saturated Gaia stars over "
-                  f"{cat.meta['SATRMIN']:.1f}-{cat.meta['SATRMAX']:.1f} px "
+                  f"{cat.meta['SATRMIN']:.1f}-{cat.meta['SATRMAX']:.1f} px in {len(c)} bins "
                   f"({', '.join(f'{a:.2f}:{b:+.3f}' for a, b in zip(c, m))}); "
                   f"{info['nApplied']} of {int(sat.sum())} saturated stars corrected; their Gaia "
-                  f"residual {info['before']:+.3f} -> {info['after']:+.3f} mag")
+                  f"residual {info['before']:+.3f} -> {info['after']:+.3f} mag "
+                  f"(colour term on {info['fitMag'][0]:.2f} < mag < {info['fitMag'][1]:.2f})")
         else:
             print(f"saturated-star correction not applied: {info['reason']}")
     return info

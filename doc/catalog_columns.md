@@ -140,13 +140,29 @@ work recompute the offset from `gaiaDmag` over the whole catalogue.
 Added by `stitchTiles` to `detector_catalog.fits` only (not to the tile catalogues); see
 `saturation.py`.  A saturated star (`bcNSatCore > 0`) is fitted from the pixels outside its
 masked core, and its magnitude is wrong by an amount that depends on the radius where those
-pixels start, because the PSF model's profile is wrong there (on detector 116 too bright at
-6-12 px, too faint beyond the 25 px kernel's edge).  `stitchTiles` measures that error against
-Gaia on the detector's own saturated stars (after the colour term fitted to the faint ones) as a
-curve of the radius, and subtracts it.  The curve stops before a gap in the stars or a jump
-(> 0.3 mag between neighbouring 0.5 px bins); stars beyond it are not corrected, nor are those whose centre is not masked (`satRadius` < 1 px).  It is written to
-`saturation_correction.csv` in the run directory.  With fewer than 50 saturated Gaia stars nothing
-is corrected.  Stitching an existing run again adds these columns without refitting.
+pixels start, because the PSF model's profile is wrong there (on detector 116 r the stars come out
+0.2-0.8 mag too faint when their usable pixels start at 6-12 px, and too bright beyond the 25 px
+kernel's edge).  `stitchTiles` measures that error against Gaia on the detector's own saturated
+stars (after the colour term fitted to the faint ones) as a curve of the radius, and subtracts it.
+
+Every threshold of the curve comes from the data (`correctionCurve`):
+
+- each bin is widened until its median is known to 20 % of the error being corrected (from the
+  stars' own scatter), so a detector with many saturated stars gets 0.5 px bins and one with few
+  gets wider ones;
+- the curve ends at a gap (a bin would have to be wider than 3 times the width an average bin
+  needs at this detector's density of stars) or a jump (a step larger than 4 standard errors and
+  2.5 times any other step the curve takes in the same direction, like the drop at 12 px on
+  detector 116 r);
+- no bin spans a cell whose stars disagree with it, so no bin straddles a jump;
+- the colour term is fitted from 1 mag below this detector's own saturated stars (`SATFIT0`,
+  `SATFIT1`);
+- it is applied if at least two bins qualify (there is no fixed minimum number of stars).
+
+Stars outside the curve's range are not corrected, nor are those whose centre is not masked
+(`satRadius` < 1 px).  The curve is written to `saturation_correction.csv` in the run directory
+(columns `radiusPx`, `deltaMag`, `errMag`, `nStars`, `rLo`, `rHi`).  Stitching an existing run again
+adds or refreshes these columns without refitting.
 
 | Column | Type | Unit | Description |
 | --- | --- | --- | --- |
@@ -175,6 +191,7 @@ shortened to 8-character keywords.
 | `SATNCAL` | `SATNCAL` | – | Saturated Gaia stars the correction curve was measured on |
 | `SATNAPP` | `SATNAPP` | – | Saturated stars corrected |
 | `SATRMIN`, `SATRMAX` | same | px | `satRadius` range corrected (only when applied) |
+| `SATFIT0`, `SATFIT1` | same | mag | `psfMag` range the colour term of the correction was fitted on (only when applied) |
 
 The tile files' primary header also has `X0`, `Y0` (fit-box origin), `IX0`, `IY0`, `IX1`, `IY1`
 (interior, inclusive), `TILE`, `VISIT`, `DETECTOR` and `SECONDS` (fit time).

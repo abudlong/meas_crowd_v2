@@ -2560,7 +2560,7 @@ Gaia-calibrated correction of the magnitudes of saturated stars.
 | --- | --- |
 | [`excludedRadius`](#saturationexcludedradius) | Distance from each position to the first usable pixel, as the median over directions. |
 | [`gaiaColourResiduals`](#saturationgaiacolourresiduals) | ``mag - G - f(BP - RP)``, with the colour term fitted to the unsaturated stars. |
-| [`correctionCurve`](#saturationcorrectioncurve) | Binned median of ``delta`` against ``radius``, over the radii where it is well measured. |
+| [`correctionCurve`](#saturationcorrectioncurve) | Median of ``delta`` against ``radius`` in adaptive bins, over the radii where it is well measured. |
 | [`applySaturationCorrection`](#saturationapplysaturationcorrection) | Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catalogue. |
 
 ### saturation.excludedRadius
@@ -2584,51 +2584,65 @@ Distance from each position to the first usable pixel, as the median over direct
 
 ### saturation.gaiaColourResiduals
 
-`gaiaColourResiduals(cat, fitMag=(16.5, 19.0), minSnr=50.0, order=3, bprpRange=(0.0, 3.0), clip=3.0, magColumn='psfMag')`
+`gaiaColourResiduals(cat, fitMag=None, minSnr=50.0, order=3, bprpRange=(0.0, 3.0), clip=3.0, magColumn='psfMag', satMargin=1.0, fitWidth=2.5, minFitStars=100, returnRange=False)`
 
 ``mag - G - f(BP - RP)``, with the colour term fitted to the unsaturated stars.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `cat` | `astropy.table.Table` | Catalogue with ``gaiaMatch``, ``gaiaG``, ``gaiaBpRp``, ``psfSnr``, ``bcNSatCore`` and ``magColumn`` (``extended`` if present). |
-| `fitMag` | `tuple` [`float`, `float`], optional | Magnitude range (of ``magColumn``) of the stars the colour term is fitted to. |
+| `fitMag` | `tuple` [`float`, `float`], optional | Magnitude range (of ``magColumn``) of the stars the colour term is fitted to.  None: from this catalogue's own saturation level, ``satMargin`` fainter than the faintest saturated stars (95th percentile of their ``psfMag``) and ``fitWidth`` wide, or longer until it holds ``minFitStars`` usable stars (or all there are), and starting brighter if fewer than that are fainter than the start; (16.5, 19) on det 116 r was close to that. Without saturated stars, the brightest unsaturated stars set the start. |
 | `minSnr` | `float`, optional | Their smallest ``psfSnr``. |
 | `order` | `int`, optional | Polynomial order of the colour term. |
 | `bprpRange` | `tuple` [`float`, `float`], optional | Colours used (others get NaN). |
 | `clip` | `float`, optional | Sigma clipping of the fit (three rounds, robust sigma). |
 | `magColumn` | `str`, optional | The magnitude compared. |
+| `satMargin, fitWidth` | `float`, optional | See ``fitMag`` [mag]. |
+| `minFitStars` | `int`, optional | See ``fitMag``. |
+| `returnRange` | `bool`, optional | Also return the magnitude range used. |
 
 | Returns | Type | Description |
 | --- | --- | --- |
 | `delta` | `numpy.ndarray` | Per row (NaN without a Gaia match, colour or magnitude). |
 | `coef` | `numpy.ndarray` or `None` | The colour term (``numpy.polyval`` order); None if fewer than 20 stars were usable. |
+| `fitMag` | `tuple` [`float`, `float`] | The magnitude range used (only with ``returnRange``). |
 
 ### saturation.correctionCurve
 
-`correctionCurve(radius, delta, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1, minRadius=1.0)`
+`correctionCurve(radius, delta, cellPx=0.5, targetErr=None, targetFrac=0.2, minTargetErr=0.02, minPerBin=8, maxBinPx=None, widthFactor=3.0, nSigma=4.0, stepFactor=2.5, maxRadius=None, minRadius=1.0)`
 
-Binned median of ``delta`` against ``radius``, over the radii where it is well measured.
+Median of ``delta`` against ``radius`` in adaptive bins, over the radii where it is well measured.
 
-Starting at the smallest radius, bins are kept while each has at least ``minPerBin`` stars, differs from the previous kept bin by at most ``maxStep`` and lies within ``maxRadius``.  Up to ``maxGap`` thin bins in a row are skipped (the curve is interpolated across them); a longer gap, a larger step or ``maxRadius`` ends the curve (on det 116 the 1 mag jump at the 25 px kernel's edge, 12-13 px, where a small error in the radius gives a large error in the correction).  Stars with a radius below ``minRadius`` (centre not masked: nothing excluded) are left out, so they cannot start a curve that the gap after them then ends (35 such stars on det 116 r).
+Every threshold comes from the data:
+
+- **Bin width.**  Bins are made of cells of ``cellPx`` (the resolution of `excludedRadius`). Starting at the smallest radius, each bin takes cells until the standard error of its median (from the stars' own robust scatter) is below ``targetErr``, with at least ``minPerBin`` stars.  A detector with many saturated stars gets narrow bins, one with few gets wide ones. - **Precision.**  ``targetErr`` (None) is ``targetFrac`` of the effect being corrected: the median absolute ``delta`` of these stars (at least ``minTargetErr``).  A detector where the saturated stars are 0.4 mag off is binned to 0.08 mag, one where they are 0.1 mag off to 0.02 mag. - **Gaps.**  A bin that would have to be wider than ``maxBinPx`` is a gap: before the first two bins its cells are skipped (and a lone bin before it is dropped as a stray clump), after them the curve ends (too few stars to follow it).  ``maxBinPx`` (None) is ``widthFactor`` times the width an average bin needs at this detector's density of stars (stars per px over the radii covered, and the number of stars that the scatter of all of them and ``targetErr`` call for): about 1 px on det 116 r, 3-4 px in g. - **No bin across a discontinuity.**  A bin stops growing before a cell whose stars' median differs from the bin's by more than ``nSigma`` standard errors. - **Jumps.**  The curve ends before the first step between neighbouring bins that is larger than ``nSigma`` times their combined standard error and ``stepFactor`` times every other step the curve takes in the same direction.  On det 116 r that is the 0.9 mag drop at the 25 px kernel's edge (12 px), where a small error in the radius gives a large error in the correction (no other step down is larger than 0.1 mag); a smooth rise, however steep, is made of several similar steps, so none of them stands out.  A jump right after the first bin means that bin is the odd one out: it is dropped instead.
+
+Stars with a radius below ``minRadius`` (centre not masked: nothing excluded) are left out.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `radius, delta` | array-like | Per star (non-finite values are ignored). |
-| `binPx` | `float`, optional | Bin width [px]. |
-| `minPerBin` | `int`, optional | Stars a bin needs. |
-| `maxStep` | `float`, optional | Largest change between neighbouring bins [mag]. |
+| `cellPx` | `float`, optional | Width of the cells bins are made of [px]. |
+| `targetErr` | `float`, optional | Standard error of a bin's median to reach [mag]; None: from the data (see above). |
+| `targetFrac, minTargetErr` | `float`, optional | See ``targetErr``. |
+| `minPerBin` | `int`, optional | Fewest stars in a bin (the scatter of fewer is not trusted). |
+| `maxBinPx` | `float`, optional | Widest bin [px]; one that would need more is a gap.  None: from the data (see above). |
+| `widthFactor` | `float`, optional | See ``maxBinPx``. |
+| `nSigma` | `float`, optional | A jump is larger than this many combined standard errors ... |
+| `stepFactor` | `float`, optional | ... and than this many times any other step in the same direction. |
 | `maxRadius` | `float`, optional | Largest bin centre [px] (None = no limit). |
-| `maxGap` | `int`, optional | Thin bins in a row that are skipped rather than ending the curve. |
 | `minRadius` | `float`, optional | Smallest radius used [px]. |
 
 | Returns | Type | Description |
 | --- | --- | --- |
-| `centres, medians` | `numpy.ndarray` | The curve (empty if no bin qualifies). |
+| `centres, medians` | `numpy.ndarray` | The curve: median radius and median ``delta`` of each bin (empty if no bin qualifies). |
 | `counts` | `numpy.ndarray` | Stars per bin. |
+| `errors` | `numpy.ndarray` | Standard error of each median [mag]. |
+| `edges` | `numpy.ndarray` | (n, 2) radius range of each bin [px]. |
 
 ### saturation.applySaturationCorrection
 
-`applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=50, binPx=0.5, minPerBin=10, maxStep=0.3, maxRadius=None, maxGap=1, minRadius=1.0, verbose=True)`
+`applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None, verbose=True)`
 
 Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catalogue.
 
@@ -2637,13 +2651,14 @@ Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catal
 | `cat` | `astropy.table.Table` | Detector catalogue (``x``, ``y``, ``psfMag``, ``bcNSatCore``; the Gaia columns for the calibration).  Changed in place. |
 | `bad` | `numpy.ndarray` | Bad-pixel mask of the fit (non-zero = excluded), e.g. the mosaic's BAD image. |
 | `x0, y0` | `int`, optional | Coordinates of ``bad[0, 0]``. |
-| `minStars` | `int`, optional | Saturated Gaia stars needed to measure the curve; with fewer, nothing is corrected. |
-| `binPx, minPerBin, maxStep, maxRadius, maxGap, minRadius` | optional | See `correctionCurve`. |
+| `minStars` | `int`, optional | Saturated Gaia stars needed before a curve is tried (None: no limit of its own; the curve needs two bins that meet `correctionCurve`'s precision, which sets how many stars that is). |
+| `curveKw` | `dict`, optional | Keyword arguments of `correctionCurve`. |
+| `colourKw` | `dict`, optional | Keyword arguments of `gaiaColourResiduals`. |
 | `verbose` | `bool`, optional | Print a summary. |
 
 | Returns | Type | Description |
 | --- | --- | --- |
-| `info` | `dict` | ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars used), ``nApplied``, ``centres``, ``medians``, ``counts`` (the curve), ``coef`` (colour term), ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` / ``SATRMAX`` (radius range corrected, px). |
+| `info` | `dict` | ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars used), ``nApplied``, ``centres``, ``medians``, ``counts``, ``errors``, ``edges`` (the curve), ``coef`` and ``fitMag`` (colour term and the magnitude range it was fitted on), ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` / ``SATRMAX`` (radius range corrected, px) and ``SATFIT0`` / ``SATFIT1`` (colour-term range). |
 
 ## runPlots
 

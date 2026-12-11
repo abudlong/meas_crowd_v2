@@ -104,34 +104,89 @@ class ExcludedRadiusTestCase(unittest.TestCase):
 
 
 class CurveTestCase(unittest.TestCase):
-    """`correctionCurve` and `gaiaColourResiduals` on known inputs."""
+    """`correctionCurve`: adaptive bins, gaps and jumps; `gaiaColourResiduals`."""
 
     def testCurveStopsAtTheJump(self):
         rng = np.random.default_rng(1)
         r = rng.uniform(5, 15, 3000)
-        c, m, n = sat.correctionCurve(r, _truth(r) + rng.normal(0, 0.02, r.size))
-        self.assertLess(c[-1], 12.0)                       # ends before the jump at 12 px
+        c, m, n, e, edges = sat.correctionCurve(r, _truth(r) + rng.normal(0, 0.02, r.size))
+        self.assertLessEqual(edges[-1, 1], 12.0)            # ends before the jump at 12 px
         self.assertGreater(c[-1], 11.0)
         np.testing.assert_allclose(m, _truth(c), atol=0.03)
-        self.assertTrue(np.all(n >= 10))
+        self.assertTrue(np.all(n >= 8))
+        self.assertTrue(np.all(edges[1:, 0] == edges[:-1, 1]))   # contiguous bins
 
-    def testCurveLimits(self):
+    def testBinWidthFollowsTheData(self):
+        """Narrow bins for many stars, wide ones for few or noisy stars; always the precision asked."""
+        rng = np.random.default_rng(2)
+
+        def widths(nStars, scatter):
+            r = np.round(rng.uniform(5.5, 11.5, nStars) * 4) / 4
+            d = 0.3 + 0.03 * r + rng.normal(0, scatter, nStars)
+            out = sat.correctionCurve(r, d)
+            target = 0.2 * np.median(np.abs(d))                # the automatic precision
+            self.assertTrue(np.all(out[3] <= target + 1e-12))
+            return np.diff(out[4], axis=1).ravel(), out[3]
+
+        dense, eDense = widths(3000, 0.1)       # 250 stars per 0.5 px cell
+        sparse, eSparse = widths(60, 0.1)       # 5 per cell: fewer than a bin needs
+        noisy, eNoisy = widths(200, 0.5)        # 17 per cell, but ~30 needed at this scatter
+        self.assertEqual(np.median(dense), 0.5)
+        self.assertGreater(np.median(sparse), np.median(dense))
+        self.assertGreater(np.median(noisy), np.median(dense))
+        # an explicit target is met
+        r = rng.uniform(5.5, 11.5, 2000)
+        out = sat.correctionCurve(r, rng.normal(0.3, 0.2, r.size), targetErr=0.02)
+        self.assertTrue(np.all(out[3] <= 0.02))
+
+    def testSmoothRiseIsNotAJump(self):
+        """A steep but smooth rise, measured very precisely, is followed to the end."""
+        rng = np.random.default_rng(3)
+        r = rng.uniform(5.5, 11.5, 4000)
+        c, m, _, _, edges = sat.correctionCurve(r, 0.1 + 0.4 * np.clip(r - 8, 0, None)
+                                                + rng.normal(0, 0.03, r.size))
+        self.assertGreaterEqual(edges[-1, 1], 11.0)
+        self.assertLessEqual(edges[0, 0], 6.0)
+
+    def testFewNoisyStarsAndAJump(self):
+        """Sparse, noisy stars (like det 116 g): the curve is followed, never across the jump."""
+        past = short = 0
+        for seed in range(40):
+            rng = np.random.default_rng(seed)
+            r = np.round(rng.uniform(5.5, 14.0, 160) * 4) / 4
+            c, m, n, e, edges = sat.correctionCurve(r, _truth(r) + rng.normal(0, 0.15, r.size))
+            short += len(c) < 2 or edges[-1, 1] < 10.0
+            past += np.any((edges[:, 0] < 12.0) & (edges[:, 1] > 12.5))   # a bin across the jump
+        self.assertLessEqual(short, 2)
+        self.assertEqual(past, 0)
+
+    def testOddFirstBinDropped(self):
+        rng = np.random.default_rng(4)
+        r = np.r_[np.full(12, 5.75), rng.uniform(6.5, 11.5, 600)]
+        d = np.r_[np.full(12, -0.5), np.full(600, 0.4)] + rng.normal(0, 0.02, 612)
+        c, m, _, _, _ = sat.correctionCurve(r, d)
+        self.assertGreater(c[0], 6.0)
+        np.testing.assert_allclose(m, 0.4, atol=0.02)
+
+    def testLimits(self):
         r = np.repeat(np.arange(5.25, 9, 0.5), 20)
-        c, _, _ = sat.correctionCurve(r, np.zeros(r.size), maxRadius=7.0)
+        c = sat.correctionCurve(r, np.zeros(r.size), maxRadius=7.0)[0]
         self.assertLessEqual(c.max(), 7.0)
-        # one thin bin is bridged, two end the curve
-        r1 = np.r_[np.repeat([5.25, 6.25], 20), [5.75]]
-        self.assertEqual(len(sat.correctionCurve(r1, np.zeros(r1.size))[0]), 2)
-        self.assertEqual(len(sat.correctionCurve(r1, np.zeros(r1.size), maxGap=0)[0]), 1)
-        r2 = np.repeat([5.25, 6.75], 20)
-        self.assertEqual(len(sat.correctionCurve(r2, np.zeros(r2.size))[0]), 1)
-        # stars whose centre is not masked (radius 0) do not start a curve that the gap then ends
-        r3 = np.r_[np.zeros(35), np.repeat([5.75, 6.25, 6.75], 20)]
-        c, _, _ = sat.correctionCurve(r3, np.r_[np.full(35, -0.1), np.full(60, 0.2)])
-        np.testing.assert_allclose(c, [5.75, 6.25, 6.75])
-        self.assertEqual(len(sat.correctionCurve(r3, np.zeros(r3.size), minRadius=0)[0]), 1)
-        c, m, n = sat.correctionCurve([5.0, 6.0], [0.1, 0.2])  # too few stars per bin
-        self.assertEqual((len(c), len(m), len(n)), (0, 0, 0))
+        # a gap after two bins ends the curve ...
+        r2 = np.repeat([5.25, 5.75, 9.25, 9.75], 20)
+        out = sat.correctionCurve(r2, np.zeros(r2.size), maxBinPx=1.0)
+        np.testing.assert_allclose(out[0], [5.25, 5.75])
+        # ... a lone bin before a gap is dropped
+        r3 = np.repeat([5.25, 9.25, 9.75], 20)
+        out = sat.correctionCurve(r3, np.zeros(r3.size), maxBinPx=1.0)
+        np.testing.assert_allclose(out[0], [9.25, 9.75])
+        # stars whose centre is not masked (radius 0) are left out
+        r4 = np.r_[np.zeros(35), np.repeat([5.75, 6.25, 6.75], 20)]
+        c, m, _, _, _ = sat.correctionCurve(r4, np.r_[np.full(35, -0.1), np.full(60, 0.2)])
+        self.assertGreaterEqual(c.min(), 5.5)
+        np.testing.assert_allclose(m, 0.2)
+        c, m, n, e, edges = sat.correctionCurve([5.0, 6.0], [0.1, 0.2])   # too few stars
+        self.assertEqual((len(c), len(m), len(n), len(e), len(edges)), (0, 0, 0, 0, 0))
 
     def testColourResiduals(self):
         t, _, _ = _catalogue()
@@ -143,6 +198,12 @@ class CurveTestCase(unittest.TestCase):
         d, coef = sat.gaiaColourResiduals(t[:10])
         self.assertIsNone(coef)
         self.assertTrue(np.all(np.isnan(d)))
+        # the fit range starts 1 mag below this catalogue's own saturated stars
+        _, _, rng_ = sat.gaiaColourResiduals(t, returnRange=True)
+        s = np.asarray(t["bcNSatCore"]) > 0
+        self.assertAlmostEqual(rng_[0], np.percentile(np.asarray(t["psfMag"])[s], 95) + 1.0)
+        self.assertAlmostEqual(rng_[1] - rng_[0], 2.5)
+        self.assertEqual(sat.gaiaColourResiduals(t, fitMag=(17, 19), returnRange=True)[2], (17.0, 19.0))
 
 
 class ApplyTestCase(unittest.TestCase):
@@ -170,7 +231,7 @@ class ApplyTestCase(unittest.TestCase):
         self.assertLessEqual(t.meta["SATRMAX"], 12.5)
 
     def testNotAppliedWithoutEnoughStarsOrGaia(self):
-        t, bad, _ = _catalogue(nSat=20)
+        t, bad, _ = _catalogue(nSat=6)                   # fewer than two bins' worth
         info = sat.applySaturationCorrection(t, bad, verbose=False)
         self.assertFalse(info["applied"])
         self.assertTrue(t.meta["SATCORR"].startswith("not applied"))
