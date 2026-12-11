@@ -108,6 +108,24 @@ def _col(t, name, default=np.nan, dtype=float):
             else np.full(len(t), default, dtype))
 
 
+def _saturationLevel(mag, sat, binMag=0.25, minPerBin=5):
+    """Faintest magnitude bin in which at least half the stars are saturated (None if none).
+
+    Unlike a percentile of the saturated stars' magnitudes, this is not pulled faint by the few
+    stars with one saturated pixel, nor by the saturated stars' own photometry errors.
+    """
+    if not sat.any():
+        return None
+    lo = np.floor(mag.min() / binMag) * binMag
+    edges = np.arange(lo, mag.max() + binMag, binMag)
+    level = None
+    for a in edges:
+        k = (mag >= a) & (mag < a + binMag)
+        if k.sum() >= minPerBin and sat[k].mean() >= 0.5:
+            level = float(a + binMag)
+    return level
+
+
 def gaiaColourResiduals(cat, fitMag=None, minSnr=50.0, order=3, bprpRange=(0.0, 3.0),
                         clip=3.0, magColumn="psfMag", satMargin=1.0, fitWidth=2.5, minFitStars=100,
                         returnRange=False):
@@ -120,10 +138,12 @@ def gaiaColourResiduals(cat, fitMag=None, minSnr=50.0, order=3, bprpRange=(0.0, 
         ``magColumn`` (``extended`` if present).
     fitMag : `tuple` [`float`, `float`], optional
         Magnitude range (of ``magColumn``) of the stars the colour term is fitted to.  None: from
-        this catalogue's own saturation level, ``satMargin`` fainter than the faintest saturated
-        stars (95th percentile of their ``psfMag``) and ``fitWidth`` wide, or longer until it holds
-        ``minFitStars`` usable stars (or all there are), and starting brighter if fewer than that
-        are fainter than the start; (16.5, 19) on det 116 r was close to that.
+        this catalogue's own saturation level (the faintest ``psfMag`` at which at least half the
+        stars are saturated, see `_saturationLevel`), ``satMargin`` fainter, and ``fitWidth``
+        wide, or longer until it holds ``minFitStars`` usable stars (or all there are), and
+        starting brighter if fewer than that are fainter than the start.  The fixed (16.5, 19)
+        used before on det 116 r is close to that.  Faint stars are avoided: their Gaia colours
+        are noisy and a colour term fitted on them is wrong for the bright saturated stars.
         Without saturated stars, the brightest unsaturated stars set the start.
     minSnr : `float`, optional
         Their smallest ``psfSnr``.
@@ -160,12 +180,12 @@ def gaiaColourResiduals(cat, fitMag=None, minSnr=50.0, order=3, bprpRange=(0.0, 
     sat = _col(cat, "bcNSatCore", 0, int) > 0
     if fitMag is None:
         refMag = _col(cat, "psfMag")
-        satMags = refMag[sat & np.isfinite(refMag)]
-        if len(satMags) >= 5:
-            start = float(np.percentile(satMags, 95)) + satMargin
-        else:
-            unsat = refMag[~sat & np.isfinite(refMag)]
-            start = float(np.percentile(unsat, 1)) + satMargin if len(unsat) else -np.inf
+        fin = np.isfinite(refMag)
+        level = _saturationLevel(refMag[fin], sat[fin])
+        if level is None:
+            unsat = refMag[~sat & fin]
+            level = float(np.percentile(unsat, 1)) if len(unsat) else -np.inf
+        start = level + satMargin
         allUsable = np.sort(refMag[ok & ~sat & np.isfinite(refMag) & (_col(cat, "psfSnr", np.inf) >= minSnr)])
         if len(allUsable) >= minFitStars and (allUsable > start).sum() < minFitStars:
             start = float(allUsable[-minFitStars]) - 1e-6     # brighter, to leave enough stars
@@ -216,7 +236,9 @@ def correctionCurve(radius, delta, cellPx=0.5, targetErr=None, targetFrac=0.2, m
       median absolute ``delta`` of these stars (at least ``minTargetErr``).  A detector where the
       saturated stars are 0.4 mag off is binned to 0.08 mag, one where they are 0.1 mag off to
       0.02 mag.
-    - **Gaps.**  A bin that would have to be wider than ``maxBinPx`` is a gap: before the first two
+    - **Noisy stretches.**  A bin that reaches ``maxBinPx`` (or a cell that disagrees with it, below)
+      without the precision is kept as it is, with its larger error, if it has ``minPerBin`` stars.
+    - **Gaps.**  A bin that cannot get ``minPerBin`` stars within ``maxBinPx`` is a gap: before the first two
       bins its cells are skipped (and a lone bin before it is dropped as a stray clump), after them
       the curve ends (too few stars to follow it).  ``maxBinPx``
       (None) is ``widthFactor`` times the width an average bin needs at this detector's density of
@@ -289,7 +311,7 @@ def correctionCurve(radius, delta, cellPx=0.5, targetErr=None, targetFrac=0.2, m
         maxCells = max(1, int(np.ceil(maxBinPx / cellPx - 1e-9)))
         k = 0
         while k < nCells:
-            found = None
+            found = viable = None
             for w in range(1, min(maxCells, nCells - k) + 1):
                 s = (idx >= k) & (idx < k + w)
                 if w > 1 and s.sum() >= 2:
@@ -304,9 +326,12 @@ def correctionCurve(radius, delta, cellPx=0.5, targetErr=None, targetFrac=0.2, m
                             break       # the new cell does not belong with this bin
                 if s.sum() >= minPerBin:
                     med, err = _medianErr(d[s])
+                    viable = (w, s, med, err)
                     if err <= targetErr:
-                        found = (w, s, med, err)
+                        found = viable
                         break
+            if found is None:
+                found = viable          # widest bin with enough stars: kept, with its larger error
             if found is None:
                 if len(out["c"]) >= 2:
                     break               # a gap after the curve has started ends it

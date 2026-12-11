@@ -150,13 +150,15 @@ Every threshold of the curve comes from the data (`correctionCurve`):
 - each bin is widened until its median is known to 20 % of the error being corrected (from the
   stars' own scatter), so a detector with many saturated stars gets 0.5 px bins and one with few
   gets wider ones;
-- the curve ends at a gap (a bin would have to be wider than 3 times the width an average bin
-  needs at this detector's density of stars) or a jump (a step larger than 4 standard errors and
+- where the stars are noisy, a bin that reaches its widest (3 times the width an average bin needs
+  at this detector's density of stars) without that precision is kept with its larger error;
+- the curve ends at a gap (too few stars for a bin within that width) or a jump (a step larger than 4 standard errors and
   2.5 times any other step the curve takes in the same direction, like the drop at 12 px on
   detector 116 r);
 - no bin spans a cell whose stars disagree with it, so no bin straddles a jump;
-- the colour term is fitted from 1 mag below this detector's own saturated stars (`SATFIT0`,
-  `SATFIT1`);
+- the colour term is fitted from 1 mag below this detector's saturation level (the faintest
+  magnitude at which half the stars are saturated) over 2.5 mag, or more until it holds 100 stars
+  (`SATFIT0`, `SATFIT1`); faint stars are avoided because their Gaia colours are noisy;
 - it is applied if at least two bins qualify (there is no fixed minimum number of stars).
 
 Stars outside the curve's range are not corrected, nor are those whose centre is not masked
