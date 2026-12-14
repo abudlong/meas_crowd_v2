@@ -226,6 +226,27 @@ class BrightStarTermsTestCase(unittest.TestCase):
         self.assertLess(chi[2], chi[0])
         self.assertLess(chi[2], 1.0)
 
+    def testProjectedFlux(self):
+        """fluxProj = what a PSF fit gives the star; local unmodelled light barely moves it."""
+        exp, S, fit, model, peak, fwhm, c = self._star(0.0)
+        sy, sx = fit["comps"][0]["ys"], fit["comps"][0]["xs"]
+        P = fit["comps"][0]["stamp"]
+        truth = exp.image.array - model                     # noisy residual of the PSF model
+        want = float(np.sum(truth[sy, sx] * P) / np.sum(P * P))
+        kw = dict(radial=True, brightModes=4, coreRings=(0.0, 1.0, 2.0, 3.0, 4.0))
+        _, info = pl.brightStarCorrections(exp, S, fit, model, peak, 23.5, fwhm, 1, **kw)
+        d0 = info[0]
+        self.assertAlmostEqual(d0["fluxProj"], pl._psfProjection(d0["img"], P), delta=1e-3 * abs(want))
+        self.assertLess(abs(d0["fluxProj"] - want), 0.002 * fit["amps"][0])
+        # 5 counts/px of light that is not the star's (sky error, unresolved neighbours)
+        ped = lsstStubs.FakeExposure(exp.image.array + 5.0, exp.variance.array)
+        _, info = pl.brightStarCorrections(ped, S, fit, model, peak, 23.5, fwhm, 1, **kw)
+        dTot = info[0]["fluxTotal"] - d0["fluxTotal"]
+        dProj = info[0]["fluxProj"] - d0["fluxProj"]
+        self.assertGreater(dTot, 10 * abs(dProj))           # the rings soak it up into "total"
+        self.assertLess(abs(dProj), 5.0 * np.sum(P) / np.sum(P * P) * 1.5)
+        self.assertTrue(np.isnan(pl._psfProjection(np.ones((3, 3)), np.ones((4, 4)))))
+
     def testSaturatedNeighbourNotOwnSaturation(self):
         """A SAT patch within the terms' radius but off the core sets nSat, not nSatCore."""
         exp, S, fit, model, peak, fwhm, (cy, cx) = self._star(0.0)

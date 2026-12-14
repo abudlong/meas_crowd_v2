@@ -21,15 +21,17 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 # Bright-star correction test in every band: for each band's detector, fit the same 800 x 800 px region
-# twice with the current code, (1) without the bright-star correction terms (brightCorrSigma = 1e6, the
-# reference) and (2) with the current defaults (terms above peak S/N 400, flux counted as "total").
-# cmd_edges_check.ipynb (part B) compares the two runs in each band.
+# with the current code, (1) without the bright-star correction terms (brightCorrSigma = 1e6, the
+# reference), (2) with the current defaults (terms above peak S/N 400, flux counted as "total") and
+# (3) the same with the terms' flux counted as "projected" (what a PSF fit gives the correction image).
+# cmd_edges_check.ipynb (part B) compares the runs in each band.
 #
-#   bash submit_bctests.sh                  # submit all 12 jobs (6 bands x 2 runs)
+#   bash submit_bctests.sh                  # submit all 18 jobs (6 bands x 3 runs)
+#   RUNS=projected bash submit_bctests.sh   # only some runs
 #   BANDS="z y" bash submit_bctests.sh      # only some bands
 #   DRY_RUN=1 bash submit_bctests.sh        # print the commands, submit nothing
 #
-# Output: $TEST_ROOT/<band>_noterms and $TEST_ROOT/<band>_default (tile files), logs next to them.
+# Output: $TEST_ROOT/<band>_<run> (tile files), logs next to them.
 # Re-running skips tiles already on disk (a job that timed out only fits what is missing).
 set -uo pipefail
 
@@ -45,6 +47,7 @@ NCPU=${NCPU:-4}
 MEM=${MEM:-16G}
 TIME=${TIME:-04:00:00}
 DRY_RUN=${DRY_RUN:-0}
+RUNS=${RUNS:-"noterms default projected"}
 
 # band -> visit, detector (as in examples/submit_ugrizy_runs.sh)
 declare -A VISIT=( [u]=2025072000108 [g]=2025062100385 [r]=2025062100433
@@ -55,13 +58,14 @@ declare -A DET=(   [u]=176 [g]=144 [r]=144 [i]=124 [z]=156 [y]=40 )
 command -v sbatch >/dev/null || [[ "$DRY_RUN" == 1 ]] || { echo "sbatch not found: run this on a USDF login node" >&2; exit 1; }
 mkdir -p "$TEST_ROOT"
 
-# the two configurations (written once; the 'default' one is the current defaults plus brightCorrSigma
+# the configurations (written once; the 'default' one is the current defaults plus brightCorrSigma
 # written out explicitly, so the notebook can read it back)
 CFG_NOTERMS="$TEST_ROOT/fast_noterms.json"
 CFG_DEFAULT="$TEST_ROOT/fast_default.json"
-if [[ ! -f "$CFG_NOTERMS" || ! -f "$CFG_DEFAULT" ]]; then
+CFG_PROJECTED="$TEST_ROOT/fast_projected.json"   # brightCorrFlux="projected" (no step at the onset?)
+if [[ ! -f "$CFG_NOTERMS" || ! -f "$CFG_DEFAULT" || ! -f "$CFG_PROJECTED" ]]; then
     if [[ "$DRY_RUN" == 1 ]]; then
-        echo "(dry run) would write $CFG_NOTERMS and $CFG_DEFAULT"
+        echo "(dry run) would write $CFG_NOTERMS, $CFG_DEFAULT and $CFG_PROJECTED"
     else
         # use the stack of this shell if meas_crowd already imports; else load it (set +u: the stack's
         # start-up scripts use variables that may be unset)
@@ -74,14 +78,15 @@ import sys, lsst.meas.crowd as c
 F = c.FAST_STELLAR_FIELD_CONFIG
 c.makeConfig(F, brightCorrSigma=1e6, saveTo=sys.argv[1])
 c.makeConfig(F, brightCorrSigma=400, brightCorrFlux='total', saveTo=sys.argv[2])
-print('configs written:', sys.argv[1], sys.argv[2])" "$CFG_NOTERMS" "$CFG_DEFAULT" ) \
+c.makeConfig(F, brightCorrSigma=400, brightCorrFlux='projected', saveTo=sys.argv[3])
+print('configs written:', *sys.argv[1:])" "$CFG_NOTERMS" "$CFG_DEFAULT" "$CFG_PROJECTED" ) \
             || { echo "could not write the configurations (is the stack set up?)" >&2; exit 1; }
     fi
 fi
 
 for b in $BANDS; do
     [[ -n "${VISIT[$b]:-}" ]] || { echo "unknown band '$b'" >&2; exit 1; }
-    for run in noterms default; do
+    for run in $RUNS; do
         OUT="$TEST_ROOT/${b}_${run}"
         CFG="$TEST_ROOT/fast_${run}.json"
         WRAP="source $STACK; setup lsst_distrib && setup -k -r $PKG && export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONUNBUFFERED=1 && python -u $PKG/bin.src/crowdDetector.py fit ${VISIT[$b]} ${DET[$b]} --config $CFG --region $REGION --plots none --out $OUT"
@@ -97,4 +102,4 @@ for b in $BANDS; do
 done
 echo
 echo "follow:  squeue -u \$USER -o '%.10i %.18j %.2t %.10M %R' | grep bct_"
-echo "check:   for d in $TEST_ROOT/*_noterms $TEST_ROOT/*_default; do echo \"\$(ls \$d/tile_*.fits 2>/dev/null | wc -l) tiles  \$d\"; done"
+echo "check:   for d in $TEST_ROOT/*_noterms $TEST_ROOT/*_default $TEST_ROOT/*_projected; do echo \"\$(ls \$d/tile_*.fits 2>/dev/null | wc -l) tiles  \$d\"; done"

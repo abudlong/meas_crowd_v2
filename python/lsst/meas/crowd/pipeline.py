@@ -110,7 +110,11 @@ PIPELINE_DEFAULTS = dict(
     #   apMag - psfMag is offset for corrected stars and psfFlux depends on how the fit splits the
     #   light between the flux term and the rings); "shared" = like "total", but where corrected
     #   stars overlap their correction light is pooled and shared out in proportion to each
-    #   star's PSF model (`shareCorrections`; no measurable difference on LSSTCam).  Stars whose
+    #   star's PSF model (`shareCorrections`; no measurable difference on LSSTCam); "projected" =
+    #   the flux a PSF fit gives the correction image, sum(img*P)/sum(P*P): the way the light of a
+    #   star without terms that differs from the PSF counts in its psfFlux, so the photometry does
+    #   not step where the terms switch on ("total" also counts the rings' light out to 4 FWHM,
+    #   which faint stars' psfFlux does not: -40 to -50 mmag in r, z, y).  Stars whose
     #   own core is saturated (``nSatCore`` > 0) always use "psf": their terms are only
     #   constrained around the masked core
     brightCorrRadial=True,   # ... plus radial-profile terms (core/wing shape mismatch)
@@ -2376,10 +2380,26 @@ def brightStarCorrections(exposure, S, fit, model, psfPeak, noise, fwhm, badBitm
                                nSatCore=int((sat[ys, xs] & (B["rr"] < max(2.0, fwhm))).sum()),
                                flux=float(coef[0] * amps[j] * k), dfluxPct=float(100 * coef[0] * k),
                                fluxTotal=float(imgs[j].sum()),
+                               # the flux a PSF fit would give the correction image: measured the
+                               # way the stars without terms are (`brightCorrFlux = "projected"`)
+                               fluxProj=_psfProjection(imgs[j], c["stamp"]),
                                img=imgs[j].astype(np.float32), ys=ys, xs=xs,   # this star's own correction
                                dx=float(-coef[1] * k), dy=float(-coef[2] * k),
                                chi2Before=float(np.mean(r ** 2)), chi2After=float(np.mean(r2 ** 2)))
     return corr, info
+
+
+def _psfProjection(img, stamp):
+    """Flux of the PSF-shaped part of ``img``: ``sum(img * P) / sum(P * P)``, P = the unit-flux stamp.
+
+    The flux an unweighted PSF fit gives ``img``; for a sky-limited star without correction terms
+    this is how its own light that differs from the PSF model counts in ``psfFlux``.
+    """
+    P = np.asarray(stamp, float)
+    den = float(np.sum(P * P))
+    if img is None or np.shape(img) != P.shape or not den > 0:
+        return float("nan")
+    return float(np.sum(np.asarray(img, float) * P) / den)
 
 
 def _lstsqSolver(A, rcond=1e-8, maxCond=1e4):
@@ -3658,20 +3678,21 @@ def runInnerAdaptive(exposure, psf, badBitmask, S, P, outerIdx=0, thresholdStart
                              prevAmp=np.full(len(S["xy"]), np.nan))
     finalMissing = bool(ca.isMissing(diag, target, P["zSig"], P["minExcess"])[0]) if diag else True
     ampsOut = np.array([]) if fit is None else fit["amps"].copy()
-    if P["brightCorrFlux"] not in ("psf", "total", "shared"):
-        raise ValueError("brightCorrFlux must be 'psf', 'total' or 'shared', not "
+    if P["brightCorrFlux"] not in ("psf", "total", "shared", "projected"):
+        raise ValueError("brightCorrFlux must be 'psf', 'total', 'shared' or 'projected', not "
                          f"{P['brightCorrFlux']!r}")
     if P["brightCorrFlux"] == "shared" and fit is not None:
         nShared = shareCorrections(bcorr, fit)
         if nShared:
             print(f"  bright-star corrections: the light of {nShared} overlapping corrected "
                   f"star(s) shared out by their PSF models")
-    fluxKey = "flux" if P["brightCorrFlux"] == "psf" else "fluxTotal"
+    fluxKey = {"psf": "flux", "projected": "fluxProj"}.get(P["brightCorrFlux"], "fluxTotal")
     for j, d in bcorr.items():
         if j < len(ampsOut):
             # saturated stars: the correction is constrained only around the masked core, so its
             # total light there is an extrapolation -- they keep the PSF-shaped flux term
-            ampsOut[j] += d["flux"] if _ownSat(d) else d.get(fluxKey, d["flux"])
+            add = d.get(fluxKey, np.nan)
+            ampsOut[j] += d["flux"] if (_ownSat(d) or not np.isfinite(add)) else add
     if P["brightCorr"]:
         printBrightCorrections(bcorr)
     return dict(modelFull=modelFull, residualFull=data - modelFull, peaks=_xy(S),
