@@ -31,6 +31,12 @@
 #   BANDS="z y" bash submit_bctests.sh      # only some bands
 #   DRY_RUN=1 bash submit_bctests.sh        # print the commands, submit nothing
 #
+# CMD test: the same patch of sky in every band (each band is on a different detector), larger, in its
+# own folder; cmd_edges_check.ipynb part C draws the CMDs of each run:
+#   python examples/matched_regions.py $CF/ugrizy_satcorr $CF/bctest_cmd/regions.txt --size 1600
+#   TEST_ROOT=$CF/bctest_cmd REGIONS_FILE=$CF/bctest_cmd/regions.txt NCPU=8 TIME=12:00:00 bash submit_bctests.sh
+#
+# Each job fits, then stitches the tiles (detector_catalog.fits, with the saturated-star correction).
 # Output: $TEST_ROOT/<band>_<run> (tile files), logs next to them.
 # Re-running skips tiles already on disk (a job that timed out only fits what is missing).
 set -uo pipefail
@@ -40,6 +46,8 @@ CF=${CF:-/sdf/data/rubin/user/abudlong/crowdedFields}
 TEST_ROOT=${TEST_ROOT:-$CF/bctest}
 STACK=${STACK:-/sdf/group/rubin/sw/w_latest/loadLSST.bash}
 REGION=${REGION:-"1500 2299 1500 2299"}     # x0 x1 y0 y1 on each band's detector
+REGIONS_FILE=${REGIONS_FILE:-}              # lines "band x0 x1 y0 y1" (matched_regions.py: the same sky in
+                                            #   every band, for CMDs); overrides REGION for the bands it lists
 BANDS=${BANDS:-"u g r i z y"}
 PARTITION=${PARTITION:-milano}
 ACCOUNT=${ACCOUNT:-rubin:developers}
@@ -86,17 +94,23 @@ fi
 
 for b in $BANDS; do
     [[ -n "${VISIT[$b]:-}" ]] || { echo "unknown band '$b'" >&2; exit 1; }
+    REG="$REGION"
+    if [[ -n "$REGIONS_FILE" ]]; then
+        [[ -f "$REGIONS_FILE" ]] || { echo "no $REGIONS_FILE" >&2; exit 1; }
+        R_=$(awk -v b="$b" '$1 == b {print $2, $3, $4, $5}' "$REGIONS_FILE")
+        if [[ -n "$R_" ]]; then REG="$R_"; else echo "WARNING: $b not in $REGIONS_FILE, using REGION=$REGION" >&2; fi
+    fi
     for run in $RUNS; do
         OUT="$TEST_ROOT/${b}_${run}"
         CFG="$TEST_ROOT/fast_${run}.json"
-        WRAP="source $STACK; setup lsst_distrib && setup -k -r $PKG && export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONUNBUFFERED=1 && python -u $PKG/bin.src/crowdDetector.py fit ${VISIT[$b]} ${DET[$b]} --config $CFG --region $REGION --plots none --out $OUT"
+        WRAP="source $STACK; setup lsst_distrib && setup -k -r $PKG && export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONUNBUFFERED=1 && python -u $PKG/bin.src/crowdDetector.py fit ${VISIT[$b]} ${DET[$b]} --config $CFG --region $REG --plots none --out $OUT && python -u $PKG/bin.src/crowdDetector.py stitch --out $OUT"
         CMD=(sbatch --parsable --job-name="bct_${b}_${run}" --partition="$PARTITION" --account="$ACCOUNT"
              --nodes=1 --ntasks=1 --cpus-per-task="$NCPU" --mem="$MEM" --time="$TIME"
              --output="$TEST_ROOT/${b}_${run}.log" --wrap="$WRAP")
         if [[ "$DRY_RUN" == 1 ]]; then
             printf '%q ' "${CMD[@]}"; echo; echo
         else
-            JOB=$("${CMD[@]}") && echo "$b $run: visit ${VISIT[$b]} detector ${DET[$b]} -> job $JOB, tiles in $OUT"
+            JOB=$("${CMD[@]}") && echo "$b $run: visit ${VISIT[$b]} detector ${DET[$b]} region $REG -> job $JOB, tiles in $OUT"
         fi
     done
 done
