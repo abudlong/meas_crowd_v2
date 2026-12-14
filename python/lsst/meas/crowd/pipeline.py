@@ -104,7 +104,10 @@ PIPELINE_DEFAULTS = dict(
     #   the LSSTCam six-band runs (100 corrected many stars that do not need it, and their
     #   photometry steps at the threshold)
     brightCorrRadiusFwhm=4.0,
-    brightCorrFlux="total",   # light of the correction terms counted in psfFlux: "total" = all the
+    brightCorrFlux="projected",  # light of the correction terms counted in psfFlux (default
+    #   "projected" since the six-band tests: "total" made the corrected stars 15-50 mmag brighter
+    #   than the same stars without terms in r, z, y, a step at the onset that drew straight lines
+    #   in the CMDs; "projected" took it to <= 9 mmag in colour, 2-18 against Gaia): "total" = all the
     #   light of the correction image (rings and core terms carry light too, and the aperture flux
     #   always includes it); "psf" = only the PSF-shaped flux term (the original behaviour: then
     #   apMag - psfMag is offset for corrected stars and psfFlux depends on how the fit splits the
