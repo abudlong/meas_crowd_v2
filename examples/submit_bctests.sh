@@ -63,7 +63,13 @@ if [[ ! -f "$CFG_NOTERMS" || ! -f "$CFG_DEFAULT" ]]; then
     if [[ "$DRY_RUN" == 1 ]]; then
         echo "(dry run) would write $CFG_NOTERMS and $CFG_DEFAULT"
     else
-        ( source "$STACK" >/dev/null 2>&1; setup lsst_distrib && setup -k -r "$PKG" && python -c "
+        # use the stack of this shell if meas_crowd already imports; else load it (set +u: the stack's
+        # start-up scripts use variables that may be unset)
+        ( set +u
+          if ! python -c "import lsst.meas.crowd" >/dev/null 2>&1; then
+              source "$STACK" >/dev/null 2>&1; setup lsst_distrib && setup -k -r "$PKG"
+          fi
+          python -c "
 import sys, lsst.meas.crowd as c
 F = c.FAST_STELLAR_FIELD_CONFIG
 c.makeConfig(F, brightCorrSigma=1e6, saveTo=sys.argv[1])
