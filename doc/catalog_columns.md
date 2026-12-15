@@ -174,6 +174,7 @@ adds or refreshes these columns without refitting.
 | `satCorr` | float | mag | Correction subtracted (0 where not applied) |
 | `satCorrApplied` | bool | – | The correction was applied (saturated, with `satRadius` inside the curve's range) |
 | `psfMagCorr` | float | mag (AB) | `psfMag − satCorr`: use it instead of `psfMag` for bright stars.  `psfMag` itself is kept as fitted |
+| `psfMagCorrErr` | float | mag | The error to use with `psfMagCorr`: `psfMagErr` for stars the correction did not touch; for corrected saturated stars, `psfMagErr` plus, in quadrature, the scatter of the calibration stars around the curve at their radius, beyond the scatter unsaturated stars show against Gaia (`SATFLOOR`).  `psfMagErr` alone counts only the wings' photons, not how well the masked core's light is recovered (0.1–0.2 mag on LSSTCam, against 3–10 mmag).  Per-bin values in `saturation_correction.csv` (`scatterMag`), overall in `SATSCAT` |
 
 ## Header keywords (table metadata)
 

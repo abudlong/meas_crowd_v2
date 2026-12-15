@@ -46,7 +46,7 @@ Here that curve is measured on each detector against Gaia and taken out:
 """
 
 __all__ = ["SAT_CORRECTION_FILE", "excludedRadius", "gaiaColourResiduals", "correctionCurve",
-           "applySaturationCorrection"]
+           "correctionScatter", "applySaturationCorrection"]
 
 import numpy as np
 
@@ -372,9 +372,55 @@ def correctionCurve(radius, delta, cellPx=0.5, targetErr=None, targetFrac=0.2, m
     return c, m, n, e, edges
 
 
+def correctionScatter(radius, resid, edges, floor=0.0, minPerBin=5):
+    """Scatter of corrected saturated stars around Gaia, per curve bin, beyond ``floor``.
+
+    Parameters
+    ----------
+    radius, resid : array-like
+        Per calibration star: ``satRadius`` and its Gaia residual after the correction.
+    edges : `numpy.ndarray`
+        (n, 2) radius range of each curve bin (`correctionCurve`).
+    floor : `float`, optional
+        Scatter that unsaturated stars show against Gaia too (Gaia's own errors, the colour term);
+        taken out in quadrature, so what is left is the saturated stars' own [mag].
+    minPerBin : `int`, optional
+        A bin with fewer stars gets the scatter of all of them.
+
+    Returns
+    -------
+    scatter : `numpy.ndarray`
+        Per bin [mag] (NaN without stars).
+    total : `float`
+        The same for all of them together.
+    """
+    r = np.asarray(radius, float)
+    d = np.asarray(resid, float)
+    ok = np.isfinite(r) & np.isfinite(d)
+    r, d = r[ok], d[ok]
+
+    def own(v):
+        sig = 1.4826 * float(np.median(np.abs(v - np.median(v))))
+        return float(np.sqrt(max(sig ** 2 - floor ** 2, 0.0)))
+
+    total = own(d) if len(d) >= 2 else np.nan
+    out = np.full(len(edges), total)
+    for k, (lo, hi) in enumerate(np.asarray(edges, float).reshape(-1, 2)):
+        s = (r >= lo) & (r < hi)
+        if s.sum() >= minPerBin:
+            out[k] = own(d[s])
+    return out, total
+
+
 def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None,
                               verbose=True):
-    """Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catalogue.
+    """Add ``satRadius``, ``satCorr``, ``satCorrApplied``, ``psfMagCorr`` and ``psfMagCorrErr``.
+
+    ``psfMagCorrErr`` is ``psfMagErr`` for every star the correction did not touch; for a corrected
+    one, ``psfMagErr`` plus, in quadrature, the scatter of the calibration stars around the curve
+    at its radius (`correctionScatter`, beyond what unsaturated stars show against Gaia).  The fit's
+    ``psfMagErr`` counts the photons of the wings only, not how well the masked core's light is
+    recovered, which dominates: on LSSTCam 0.1-0.2 mag against 3-10 mmag.
 
     Parameters
     ----------
@@ -405,6 +451,9 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None,
         range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or
         ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` /
         ``SATRMAX`` (radius range corrected, px) and ``SATFIT0`` / ``SATFIT1`` (colour-term range).
+        Also ``scatters`` (per bin) and ``scatter`` (all), the corrected stars' own scatter
+        around Gaia, and ``floor`` (the unsaturated stars'); ``cat.meta`` ``SATSCAT`` and
+        ``SATFLOOR``.
     """
     n = len(cat)
     mag = _col(cat, "psfMag")
@@ -416,7 +465,9 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None,
     applied = np.zeros(n, bool)
     info = dict(applied=False, reason="", nCalib=0, nApplied=0, centres=np.array([]),
                 medians=np.array([]), counts=np.array([], int), errors=np.array([]),
-                edges=np.zeros((0, 2)), coef=None, fitMag=None, before=np.nan, after=np.nan)
+                edges=np.zeros((0, 2)), coef=None, fitMag=None, before=np.nan, after=np.nan,
+                scatters=np.array([]), scatter=np.nan, floor=np.nan)
+    corrErr = np.zeros(n)
     c = m = np.array([])
     if not sat.any():
         info["reason"] = "no saturated stars"
@@ -447,12 +498,25 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None,
                 if inCal.any():
                     info["before"] = float(np.median(delta[inCal]))
                     info["after"] = float(np.median(delta[inCal] - corr[inCal]))
+                # the corrected stars' own scatter around Gaia, beyond the unsaturated stars'
+                ref = (~sat & np.isfinite(delta) & np.isfinite(mag) & (mag >= fitMag[0])
+                       & (mag <= fitMag[1]))
+                floor = (1.4826 * float(np.median(np.abs(delta[ref] - np.median(delta[ref]))))
+                         if ref.sum() >= 5 else 0.0)
+                scat, tot = correctionScatter(radius[inCal], delta[inCal] - corr[inCal], edges,
+                                              floor=floor)
+                info.update(scatters=scat, scatter=tot, floor=floor)
+                okS = np.isfinite(scat)
+                if okS.any():
+                    corrErr[use] = np.interp(radius[use], c[okS], scat[okS])
+                cat.meta["SATSCAT"], cat.meta["SATFLOOR"] = float(tot), float(floor)
                 cat.meta["SATRMIN"], cat.meta["SATRMAX"] = rLo, rHi
                 cat.meta["SATFIT0"], cat.meta["SATFIT1"] = float(fitMag[0]), float(fitMag[1])
     cat["satRadius"] = radius
     cat["satCorr"] = corr
     cat["satCorrApplied"] = applied
     cat["psfMagCorr"] = mag - corr
+    cat["psfMagCorrErr"] = np.hypot(_col(cat, "psfMagErr"), corrErr)
     cat.meta["SATCORR"] = "applied" if info["applied"] else f"not applied: {info['reason']}"[:68]
     cat.meta["SATNCAL"] = info["nCalib"]
     cat.meta["SATNAPP"] = info["nApplied"]
@@ -462,7 +526,8 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None,
                   f"{cat.meta['SATRMIN']:.1f}-{cat.meta['SATRMAX']:.1f} px in {len(c)} bins "
                   f"({', '.join(f'{a:.2f}:{b:+.3f}' for a, b in zip(c, m))}); "
                   f"{info['nApplied']} of {int(sat.sum())} saturated stars corrected; their Gaia "
-                  f"residual {info['before']:+.3f} -> {info['after']:+.3f} mag "
+                  f"residual {info['before']:+.3f} -> {info['after']:+.3f} mag, their own scatter "
+                  f"{info['scatter']:.3f} mag (psfMagCorrErr) "
                   f"(colour term on {info['fitMag'][0]:.2f} < mag < {info['fitMag'][1]:.2f})")
         else:
             print(f"saturated-star correction not applied: {info['reason']}")

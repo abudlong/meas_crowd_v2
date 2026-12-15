@@ -47,7 +47,7 @@ def _truth(r):
     return np.where(r < 12, 0.2 + 0.05 * (r - 6), -0.2)
 
 
-def _catalogue(nSat=500, nFaint=400, seed=0, size=2000):
+def _catalogue(nSat=500, nFaint=400, seed=0, size=2000, satNoise=0.0):
     """Faint unsaturated Gaia stars plus saturated ones on masked disks of known radius."""
     rng = np.random.default_rng(seed)
     bad = np.zeros((size, size), np.uint8)
@@ -64,11 +64,12 @@ def _catalogue(nSat=500, nFaint=400, seed=0, size=2000):
     bprp = rng.uniform(0.5, 2.5, nSat + nFaint)
     noise = rng.normal(0, 0.02, nSat + nFaint)
     mag = G + np.polyval(COLOUR, bprp) + noise
-    mag[:nSat] += _truth(rad)
+    mag[:nSat] += _truth(rad) + rng.normal(0, 1, nSat) * satNoise
     t = Table()
     t["x"], t["y"] = np.concatenate([xs, xf]), np.concatenate([ys, yf])
     t["psfMag"] = mag
     t["psfSnr"] = np.full(len(t), 200.0)
+    t["psfMagErr"] = np.full(len(t), 0.005)
     t["bcNSatCore"] = np.r_[np.full(nSat, 9), np.zeros(nFaint, int)]
     t["gaiaMatch"] = np.ones(len(t), bool)
     t["gaiaG"], t["gaiaBpRp"] = G, bprp
@@ -240,14 +241,42 @@ class ApplyTestCase(unittest.TestCase):
         self.assertEqual(t.meta["SATNAPP"], int(on.sum()))
         self.assertLessEqual(t.meta["SATRMAX"], 12.5)
 
+    def testCorrectedError(self):
+        """psfMagCorrErr: psfMagErr (+) the corrected stars' own scatter beyond Gaia's."""
+        t, bad, _ = _catalogue(satNoise=0.10)
+        info = sat.applySaturationCorrection(t, bad, verbose=False)
+        on = np.asarray(t["satCorrApplied"])
+        err = np.asarray(t["psfMagCorrErr"])
+        np.testing.assert_allclose(err[~on], np.asarray(t["psfMagErr"])[~on])      # untouched
+        own = np.sqrt(err[on] ** 2 - 0.005 ** 2)
+        self.assertAlmostEqual(np.median(own), 0.10, delta=0.02)          # 0.02 Gaia noise taken out
+        self.assertAlmostEqual(info["floor"], 0.02, delta=0.004)
+        self.assertAlmostEqual(t.meta["SATSCAT"], 0.10, delta=0.02)
+        t, bad, _ = _catalogue()                                          # no extra scatter
+        sat.applySaturationCorrection(t, bad, verbose=False)
+        on = np.asarray(t["satCorrApplied"])
+        self.assertLess(np.median(np.asarray(t["psfMagCorrErr"])[on]), 0.02)
+
+    def testCorrectionScatter(self):
+        r = np.r_[np.full(50, 5.5), np.full(50, 8.5), np.full(3, 11.5)]
+        d = np.r_[np.random.default_rng(1).normal(0, 0.05, 50), np.random.default_rng(2).normal(0, 0.2, 50),
+                  [0.0, 1.0, -1.0]]
+        sc, tot = sat.correctionScatter(r, d, np.array([[5, 6], [8, 9], [11, 12]]), floor=0.0)
+        self.assertAlmostEqual(sc[0], 0.05, delta=0.015)
+        self.assertAlmostEqual(sc[1], 0.2, delta=0.05)
+        self.assertEqual(sc[2], tot)                       # too few stars: the overall value
+        sc2, _ = sat.correctionScatter(r, d, np.array([[5, 6]]), floor=0.1)
+        self.assertEqual(sc2[0], 0.0)                      # below the floor
+
     def testNotAppliedWithoutEnoughStarsOrGaia(self):
         t, bad, _ = _catalogue(nSat=6)                   # fewer than two bins' worth
         info = sat.applySaturationCorrection(t, bad, verbose=False)
         self.assertFalse(info["applied"])
         self.assertTrue(t.meta["SATCORR"].startswith("not applied"))
-        for c in ("satRadius", "satCorr", "satCorrApplied", "psfMagCorr"):
+        for c in ("satRadius", "satCorr", "satCorrApplied", "psfMagCorr", "psfMagCorrErr"):
             self.assertIn(c, t.colnames)
         np.testing.assert_array_equal(np.asarray(t["psfMagCorr"]), np.asarray(t["psfMag"]))
+        np.testing.assert_array_equal(np.asarray(t["psfMagCorrErr"]), np.asarray(t["psfMagErr"]))
         t, bad, _ = _catalogue()
         t.remove_columns(["gaiaG", "gaiaMatch"])
         info = sat.applySaturationCorrection(t, bad, verbose=False)

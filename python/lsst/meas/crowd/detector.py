@@ -1438,6 +1438,8 @@ def _saturationCorrection(catalog, bad, x0, y0, outDir, enabled, kw, verbose):
         catalog["satCorr"] = np.zeros(n)
         catalog["satCorrApplied"] = np.zeros(n, bool)
         catalog["psfMagCorr"] = np.asarray(catalog["psfMag"], float)
+        catalog["psfMagCorrErr"] = (np.asarray(catalog["psfMagErr"], float) if "psfMagErr" in catalog.colnames
+                                    else np.full(n, np.nan))
         catalog.meta["SATCORR"] = f"not applied: failed ({type(e).__name__})"
         return None
     if info["applied"]:
@@ -1445,10 +1447,15 @@ def _saturationCorrection(catalog, bad, x0, y0, outDir, enabled, kw, verbose):
             fh.write("# saturated-star correction of this detector: "
                      "psfMagCorr = psfMag - deltaMag(satRadius), interpolated between bins; "
                      f"colour term on {info['fitMag'][0]:.2f} < psfMag < {info['fitMag'][1]:.2f}\n"
-                     "radiusPx,deltaMag,errMag,nStars,rLo,rHi\n")
-            for c, m, e, k, (lo, hi) in zip(info["centres"], info["medians"], info["errors"],
-                                            info["counts"], info["edges"]):
-                fh.write(f"{c:.3f},{m:.5f},{e:.5f},{k},{lo:.2f},{hi:.2f}\n")
+                     f"scatterMag = corrected stars' own scatter around Gaia (beyond the "
+                     f"unsaturated stars' {info['floor']:.4f}), added to psfMagErr in psfMagCorrErr\n"
+                     "radiusPx,deltaMag,errMag,nStars,rLo,rHi,scatterMag\n")
+            scat = info.get("scatters", [])
+            for i, (c, m, e, k, (lo, hi)) in enumerate(zip(info["centres"], info["medians"],
+                                                           info["errors"], info["counts"],
+                                                           info["edges"])):
+                sc = scat[i] if i < len(scat) else np.nan
+                fh.write(f"{c:.3f},{m:.5f},{e:.5f},{k},{lo:.2f},{hi:.2f},{sc:.5f}\n")
     return info
 
 

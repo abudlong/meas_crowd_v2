@@ -2,7 +2,7 @@
 
 Every public function and class of `lsst.meas.crowd`: what it does, its parameters (with types and defaults) and what it returns.  Generated from the docstrings by `doc/make_function_reference.py`; do not edit by hand (run `python doc/make_function_reference.py` after changing a docstring).  How the pipeline fits together is in [pipeline_guide.md](pipeline_guide.md); the output catalogue in [catalog_columns.md](catalog_columns.md).
 
-208 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
+209 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
 
 ## Start here
 
@@ -36,7 +36,7 @@ Every public function and class of `lsst.meas.crowd`: what it does, its paramete
 | [`stagePlots`](#stageplots) | plots of the intermediate stages and pass-to-pass comparison | 6 |
 | [`sourcePlots`](#sourceplots) | per-source cutouts, cross-sections and magnitudes | 3 |
 | [`detector`](#detector) | whole-detector runs: tiles, stitching, mosaic and tile plots | 20 |
-| [`saturation`](#saturation) | the Gaia-calibrated correction of saturated stars' magnitudes (psfMagCorr) | 4 |
+| [`saturation`](#saturation) | the Gaia-calibrated correction of saturated stars' magnitudes (psfMagCorr) | 5 |
 | [`runPlots`](#runplots) | write every plot of a run, of the detector-level PSF, or of chosen tiles | 4 |
 | [`fastKernels`](#fastkernels) | fast PSF stamps (C++ with a NumPy fallback) | 6 |
 | [`sparseSolver`](#sparsesolver) | the sparse joint-fit solver: pipe_crowd's Eigen LSCG with an x >= 0 active set | 4 |
@@ -2606,7 +2606,8 @@ Gaia-calibrated correction of the magnitudes of saturated stars.
 | [`excludedRadius`](#saturationexcludedradius) | Distance from each position to the first usable pixel, as the median over directions. |
 | [`gaiaColourResiduals`](#saturationgaiacolourresiduals) | ``mag - G - f(BP - RP)``, with the colour term fitted to the unsaturated stars. |
 | [`correctionCurve`](#saturationcorrectioncurve) | Median of ``delta`` against ``radius`` in adaptive bins, over the radii where it is well measured. |
-| [`applySaturationCorrection`](#saturationapplysaturationcorrection) | Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catalogue. |
+| [`correctionScatter`](#saturationcorrectionscatter) | Scatter of corrected saturated stars around Gaia, per curve bin, beyond ``floor``. |
+| [`applySaturationCorrection`](#saturationapplysaturationcorrection) | Add ``satRadius``, ``satCorr``, ``satCorrApplied``, ``psfMagCorr`` and ``psfMagCorrErr``. |
 
 ### saturation.excludedRadius
 
@@ -2685,11 +2686,31 @@ Stars with a radius below ``minRadius`` (centre not masked: nothing excluded) ar
 | `errors` | `numpy.ndarray` | Standard error of each median [mag]. |
 | `edges` | `numpy.ndarray` | (n, 2) radius range of each bin [px]. |
 
+### saturation.correctionScatter
+
+`correctionScatter(radius, resid, edges, floor=0.0, minPerBin=5)`
+
+Scatter of corrected saturated stars around Gaia, per curve bin, beyond ``floor``.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `radius, resid` | array-like | Per calibration star: ``satRadius`` and its Gaia residual after the correction. |
+| `edges` | `numpy.ndarray` | (n, 2) radius range of each curve bin (`correctionCurve`). |
+| `floor` | `float`, optional | Scatter that unsaturated stars show against Gaia too (Gaia's own errors, the colour term); taken out in quadrature, so what is left is the saturated stars' own [mag]. |
+| `minPerBin` | `int`, optional | A bin with fewer stars gets the scatter of all of them. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `scatter` | `numpy.ndarray` | Per bin [mag] (NaN without stars). |
+| `total` | `float` | The same for all of them together. |
+
 ### saturation.applySaturationCorrection
 
 `applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None, verbose=True)`
 
-Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catalogue.
+Add ``satRadius``, ``satCorr``, ``satCorrApplied``, ``psfMagCorr`` and ``psfMagCorrErr``.
+
+``psfMagCorrErr`` is ``psfMagErr`` for every star the correction did not touch; for a corrected one, ``psfMagErr`` plus, in quadrature, the scatter of the calibration stars around the curve at its radius (`correctionScatter`, beyond what unsaturated stars show against Gaia).  The fit's ``psfMagErr`` counts the photons of the wings only, not how well the masked core's light is recovered, which dominates: on LSSTCam 0.1-0.2 mag against 3-10 mmag.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -2703,7 +2724,7 @@ Add ``satRadius``, ``satCorr``, ``satCorrApplied`` and ``psfMagCorr`` to a catal
 
 | Returns | Type | Description |
 | --- | --- | --- |
-| `info` | `dict` | ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars used), ``nApplied``, ``centres``, ``medians``, ``counts``, ``errors``, ``edges`` (the curve), ``coef`` and ``fitMag`` (colour term and the magnitude range it was fitted on), ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` / ``SATRMAX`` (radius range corrected, px) and ``SATFIT0`` / ``SATFIT1`` (colour-term range). |
+| `info` | `dict` | ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars used), ``nApplied``, ``centres``, ``medians``, ``counts``, ``errors``, ``edges`` (the curve), ``coef`` and ``fitMag`` (colour term and the magnitude range it was fitted on), ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` / ``SATRMAX`` (radius range corrected, px) and ``SATFIT0`` / ``SATFIT1`` (colour-term range). Also ``scatters`` (per bin) and ``scatter`` (all), the corrected stars' own scatter around Gaia, and ``floor`` (the unsaturated stars'); ``cat.meta`` ``SATSCAT`` and ``SATFLOOR``. |
 
 ## runPlots
 
