@@ -629,9 +629,15 @@ def magnitudeScatter(magCorr, resid, floor=0.0, total=np.nan, minPerBin=20, nBin
 
 
 def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None,
-                              verbose=True, predictor="radius", extrapolate=True):
+                              verbose=True, predictor="radius", extrapolate=True, ownSatMargin=0.5):
     """Add ``satRadius``, ``satPredictor``, ``satCorr``, ``satCorrApplied``, ``satCorrExtrap``,
-    ``psfMagCorr`` and ``psfMagCorrErr``.
+    ``satNotOwn``, ``psfMagCorr`` and ``psfMagCorrErr``.
+
+    A star with saturated core pixels whose corrected magnitude is more than ``ownSatMargin`` fainter
+    than the detector's saturation level (`_saturationLevel`) cannot have saturated them itself:
+    it sits on a bright neighbour's saturated area or bleed trail.  The curve, calibrated on stars
+    that saturate, does not apply to it; it is flagged in ``satNotOwn``, left out of the
+    calibration, and not corrected (``psfMagCorr = psfMag``, ``psfMagCorrErr = psfMagErr``).
 
     The curve is a function of ``predictor`` (`satPredictor`; ``satRadius`` is always the median
     radius).  With ``extrapolate``, a saturated star outside the curve's range gets the value of the
@@ -671,11 +677,13 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None,
         What the curve is a function of (`PREDICTORS`).
     extrapolate : `bool`, optional
         Correct saturated stars outside the curve's range too (see above).
+    ownSatMargin : `float`, optional
+        See ``satNotOwn`` above [mag]; None: every star with saturated core pixels is corrected.
 
     Returns
     -------
     info : `dict`
-        ``predictor``, ``nExtrap`` (stars corrected by extrapolation), ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars
+        ``nNotOwn`` (stars flagged in ``satNotOwn``), ``predictor``, ``nExtrap`` (stars corrected by extrapolation), ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars
         used), ``nApplied``, ``centres``, ``medians``, ``counts``, ``errors``, ``edges`` (the
         curve), ``coef`` and ``fitMag`` (colour term and the magnitude range it was fitted on),
         ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's
@@ -686,9 +694,33 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None,
         around Gaia, and ``floor`` (the unsaturated stars'); ``cat.meta`` ``SATSCAT`` and
         ``SATFLOOR``.
     """
+    kw = dict(minStars=minStars, curveKw=curveKw, colourKw=colourKw, predictor=predictor,
+              extrapolate=extrapolate)
+    notOwn = np.zeros(len(cat), bool)
+    if ownSatMargin is not None and len(cat):
+        _applyCorrection(cat, bad, x0, y0, verbose=False, exclude=notOwn, **kw)
+        mag = _col(cat, "psfMag")
+        satAll = _col(cat, "bcNSatCore", 0, int) > 0
+        fin = np.isfinite(mag)
+        level = _saturationLevel(mag[fin], satAll[fin]) if fin.any() else None
+        if level is not None:
+            notOwn = satAll & (_col(cat, "psfMagCorr") > level + ownSatMargin)
+    info = _applyCorrection(cat, bad, x0, y0, verbose=verbose, exclude=notOwn, **kw)
+    info["nNotOwn"] = int(notOwn.sum())
+    cat["satNotOwn"] = notOwn
+    cat.meta["SATNOWN"] = info["nNotOwn"]
+    if verbose and notOwn.any():
+        print(f"  {info['nNotOwn']} star(s) with saturated pixels but fainter than the saturation level + "
+              f"{ownSatMargin} mag: on a neighbour's saturated area, not corrected (satNotOwn)")
+    return info
+
+
+def _applyCorrection(cat, bad, x0, y0, minStars, curveKw, colourKw, verbose, predictor, extrapolate,
+                     exclude):
+    """`applySaturationCorrection` with the stars in ``exclude`` treated as unsaturated."""
     n = len(cat)
     mag = _col(cat, "psfMag")
-    sat = _col(cat, "bcNSatCore", 0, int) > 0
+    sat = (_col(cat, "bcNSatCore", 0, int) > 0) & ~exclude
     radius = np.full(n, np.nan)
     if sat.any() and "x" in cat.colnames:
         radius[sat] = excludedRadius(bad, _col(cat, "x")[sat], _col(cat, "y")[sat], x0, y0)

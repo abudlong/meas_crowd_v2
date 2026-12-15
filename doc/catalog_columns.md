@@ -66,7 +66,7 @@ exposure has a WCS (always for a `visit_image`).
 | `psfFluxErrFit` | float | image units (nJy) | The fit-weighted Fisher error (the default `psfFluxErr`), kept whatever `photErrSysFrac` is |
 | `psfSnr` | float | – | `psfFlux / psfFluxErr` |
 | `psfMag` | float | mag (AB) | `ZP − 2.5 log10(psfFlux)`; NaN for flux ≤ 0 |
-| `psfMagErr` | float | mag | `1.0857 × psfFluxErr / psfFlux` |
+| `psfMagErr` | float | mag | `1.0857 × psfFluxErr / psfFlux`; the error to use, as in the LSST pipeline (from the variance plane only; saturated stars are flagged, not given a larger error) |
 | `apFlux` | float | image units (nJy) | Aperture flux on the image with all **other** sources' models subtracted, in a circle of radius `APRAD` (1.5 FWHM), corrected to total with the PSF's curve of growth (`APCORR`).  With `apLocalBg` (default) the local background of the fit residual (`apBg` × the usable aperture area) is subtracted first |
 | `apFluxErr` | float | image units (nJy) | 1σ error of `apFlux` from the variance plane (aperture-corrected) |
 | `apCoverage` | float | 0–1 | Fraction of the aperture area on good (unmasked, finite) pixels; < 1 near masks and edges, where `apFlux` is less reliable |
@@ -173,15 +173,23 @@ leaves every star outside the range uncorrected.  The curve is a function of `sa
 (columns `radiusPx`, `deltaMag`, `errMag`, `nStars`, `rLo`, `rHi`).  Stitching an existing run again
 adds or refreshes these columns without refitting.
 
+Errors follow the LSST pipeline (`base_PsfFlux_instFluxErr`): `psfMagErr` comes from the
+variance plane alone and is the error to use with `psfMagCorr`, for saturated stars too.  As in the
+pipeline (`base_PixelFlags_flag_saturatedCenter`), saturated stars are marked by flags, not by a
+larger error: `bcNSatCore` > 0, `satCorrApplied`, `satCorrExtrap`, `satNotOwn`; cut or down-weight
+them as needed.  `psfMagCorrErr` is kept as an optional extra for users who want the correction's
+scatter against Gaia in the error.
+
 | Column | Type | Unit | Description |
 | --- | --- | --- | --- |
 | `satRadius` | float | px | Saturated stars: median over 32 directions of the distance to the first usable pixel of the fit's bad-pixel mask (so a bleed trail or a saturated neighbour in a few directions does not count); NaN for unsaturated stars |
 | `satPredictor` | float | px or mag | What the curve is a function of (`SATPRED`): `radius` = `satRadius`; `radiusP25` = 25th percentile over directions; `areaRadius` = sqrt(area / π) of the whole masked area the star sits in (trails included); `psfMag` = the star's fitted magnitude.  NaN for unsaturated stars |
 | `satCorr` | float | mag | Correction subtracted (0 where not applied) |
 | `satCorrApplied` | bool | – | The correction was applied: saturated, inside the curve's range, or outside it by extrapolation (`satCorrExtrap`) |
+| `satNotOwn` | bool | – | Saturated core pixels, but the star is over 0.5 mag fainter (corrected) than the detector's saturation level, so it cannot have saturated them: it sits on a bright neighbour's saturated area or trail.  Not corrected and not used for the calibration (`psfMagCorr = psfMag`, `psfMagCorrErr = psfMagErr`) |
 | `satCorrExtrap` | bool | – | Saturated star outside the curve's range: corrected with the curve's nearest end (or not at all beyond a jump), error from the curve's spread.  Cut these for the cleanest bright end |
 | `psfMagCorr` | float | mag (AB) | `psfMag − satCorr`: use it instead of `psfMag` for bright stars.  `psfMag` itself is kept as fitted |
-| `psfMagCorrErr` | float | mag | The error to use with `psfMagCorr`: `psfMagErr` for stars the correction did not touch; for corrected saturated stars, `psfMagErr` plus, in quadrature, the scatter of the calibration stars around the curve at their corrected magnitude (a straight line through groups of them, so the errors form one smooth curve, growing further for stars brighter than every calibration star), beyond the scatter unsaturated stars show against Gaia (`SATFLOOR`); for `satCorrExtrap` stars, that plus, in quadrature, the curve's spread, or the size of its last value beyond a jump.  `psfMagErr` alone counts only the wings' photons, not how well the masked core's light is recovered (0.1–0.2 mag on LSSTCam, against 3–10 mmag).  Per-bin values in `saturation_correction.csv` (`scatterMag`), overall in `SATSCAT` |
+| `psfMagCorrErr` | float | mag | Optional, not the LSST convention: an error for `psfMagCorr` that includes how well the correction is known: `psfMagErr` for stars the correction did not touch; for corrected saturated stars, `psfMagErr` plus, in quadrature, the scatter of the calibration stars around the curve at their corrected magnitude (a straight line through groups of them, so the errors form one smooth curve, growing further for stars brighter than every calibration star), beyond the scatter unsaturated stars show against Gaia (`SATFLOOR`); for `satCorrExtrap` stars, that plus, in quadrature, the curve's spread, or the size of its last value beyond a jump.  `psfMagErr` alone counts only the wings' photons, not how well the masked core's light is recovered (0.1–0.2 mag on LSSTCam, against 3–10 mmag).  Per-bin values in `saturation_correction.csv` (`scatterMag`), overall in `SATSCAT` |
 
 ## Header keywords (table metadata)
 
@@ -205,6 +213,7 @@ shortened to 8-character keywords.
 | `SATRMIN`, `SATRMAX` | same | px or mag | `satPredictor` range of the curve (only when applied) |
 | `SATPRED` | `SATPRED` | – | What the curve is a function of (`satPredictor`) |
 | `SATNXTR` | `SATNXTR` | – | Saturated stars outside the curve's range (`satCorrExtrap`) |
+| `SATNOWN` | `SATNOWN` | – | Stars flagged in `satNotOwn` |
 | `SATXERR` | `SATXERR` | mag | Overall scatter and the curve's spread in quadrature (a typical error of extrapolated stars) |
 | `SATFIT0`, `SATFIT1` | same | mag | `psfMag` range the colour term of the correction was fitted on (only when applied) |
 

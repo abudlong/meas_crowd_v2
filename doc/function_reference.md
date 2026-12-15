@@ -2611,7 +2611,7 @@ Gaia-calibrated correction of the magnitudes of saturated stars.
 | [`correctionScatter`](#saturationcorrectionscatter) | Scatter of corrected saturated stars around Gaia, per curve bin, beyond ``floor``. |
 | [`smoothScatter`](#saturationsmoothscatter) | The corrected stars' scatter as a smooth function of the predictor. |
 | [`magnitudeScatter`](#saturationmagnitudescatter) | The corrected stars' own scatter around Gaia as a smooth function of their corrected magnitude. |
-| [`applySaturationCorrection`](#saturationapplysaturationcorrection) | Add ``satRadius``, ``satPredictor``, ``satCorr``, ``satCorrApplied``, ``satCorrExtrap``, ``psfMagCorr`` and ``psfMagCorrErr``. |
+| [`applySaturationCorrection`](#saturationapplysaturationcorrection) | Add ``satRadius``, ``satPredictor``, ``satCorr``, ``satCorrApplied``, ``satCorrExtrap``, ``satNotOwn``, ``psfMagCorr`` and ``psfMagCorrErr``. |
 | [`writeCorrectionFile`](#saturationwritecorrectionfile) | Write an applied correction (`applySaturationCorrection`'s ``info``) as CSV. |
 | [`comparePredictors`](#saturationcomparepredictors) | How well each `satPredictor` corrects the saturated Gaia stars, by cross-validation. |
 
@@ -2792,9 +2792,11 @@ The calibration stars are split by ``magCorr`` into up to ``nBins`` groups of at
 
 ### saturation.applySaturationCorrection
 
-`applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None, verbose=True, predictor='radius', extrapolate=True)`
+`applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None, verbose=True, predictor='radius', extrapolate=True, ownSatMargin=0.5)`
 
-Add ``satRadius``, ``satPredictor``, ``satCorr``, ``satCorrApplied``, ``satCorrExtrap``, ``psfMagCorr`` and ``psfMagCorrErr``.
+Add ``satRadius``, ``satPredictor``, ``satCorr``, ``satCorrApplied``, ``satCorrExtrap``, ``satNotOwn``, ``psfMagCorr`` and ``psfMagCorrErr``.
+
+A star with saturated core pixels whose corrected magnitude is more than ``ownSatMargin`` fainter than the detector's saturation level (`_saturationLevel`) cannot have saturated them itself: it sits on a bright neighbour's saturated area or bleed trail.  The curve, calibrated on stars that saturate, does not apply to it; it is flagged in ``satNotOwn``, left out of the calibration, and not corrected (``psfMagCorr = psfMag``, ``psfMagCorrErr = psfMagErr``).
 
 The curve is a function of ``predictor`` (`satPredictor`; ``satRadius`` is always the median radius).  With ``extrapolate``, a saturated star outside the curve's range gets the value of the curve's nearest end (one whose predictor cannot be measured: the median of the curve), is flagged in ``satCorrExtrap``, and its correction error is that of a corrected star of its magnitude plus, in quadrature, the spread of the curve (the robust sigma of its bin values): the correction could be anywhere on the curve.  Beyond a curve that ends at a jump (`correctionCurve`) the last value is known to be wrong: those stars are flagged but not corrected, with the size of the curve's last value as their error.  Without ``extrapolate`` such stars keep ``psfMag``.
 
@@ -2811,10 +2813,11 @@ The curve is a function of ``predictor`` (`satPredictor`; ``satRadius`` is alway
 | `verbose` | `bool`, optional | Print a summary. |
 | `predictor` | `str`, optional | What the curve is a function of (`PREDICTORS`). |
 | `extrapolate` | `bool`, optional | Correct saturated stars outside the curve's range too (see above). |
+| `ownSatMargin` | `float`, optional | See ``satNotOwn`` above [mag]; None: every star with saturated core pixels is corrected. |
 
 | Returns | Type | Description |
 | --- | --- | --- |
-| `info` | `dict` | ``predictor``, ``nExtrap`` (stars corrected by extrapolation), ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars used), ``nApplied``, ``centres``, ``medians``, ``counts``, ``errors``, ``edges`` (the curve), ``coef`` and ``fitMag`` (colour term and the magnitude range it was fitted on), ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` / ``SATRMAX`` (radius range corrected, px) and ``SATFIT0`` / ``SATFIT1`` (colour-term range). Also ``scatters`` (per bin) and ``scatter`` (all), the corrected stars' own scatter around Gaia, and ``floor`` (the unsaturated stars'); ``cat.meta`` ``SATSCAT`` and ``SATFLOOR``. |
+| `info` | `dict` | ``nNotOwn`` (stars flagged in ``satNotOwn``), ``predictor``, ``nExtrap`` (stars corrected by extrapolation), ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars used), ``nApplied``, ``centres``, ``medians``, ``counts``, ``errors``, ``edges`` (the curve), ``coef`` and ``fitMag`` (colour term and the magnitude range it was fitted on), ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` / ``SATRMAX`` (radius range corrected, px) and ``SATFIT0`` / ``SATFIT1`` (colour-term range). Also ``scatters`` (per bin) and ``scatter`` (all), the corrected stars' own scatter around Gaia, and ``floor`` (the unsaturated stars'); ``cat.meta`` ``SATSCAT`` and ``SATFLOOR``. |
 
 ### saturation.writeCorrectionFile
 

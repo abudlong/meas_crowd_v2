@@ -344,6 +344,29 @@ class ApplyTestCase(unittest.TestCase):
         self.assertFalse(np.asarray(t2["satCorrApplied"])[low].any())
         np.testing.assert_array_equal(np.asarray(t2["psfMagCorr"])[low], np.asarray(t2["psfMag"])[low])
 
+    def testNeighboursSaturatedPixels(self):
+        """Faint stars on a bright neighbour's masked core are flagged, not corrected."""
+        from astropy.table import vstack
+        t, bad, rad = _catalogue()
+        nb = t[:40].copy()                                  # 40 faint stars 2 px from saturated stars
+        nb["x"] = np.asarray(nb["x"]) + 2.0
+        nb["gaiaG"] = np.linspace(17.5, 19.5, 40)
+        nb["psfMag"] = np.asarray(nb["gaiaG"]) + np.polyval(COLOUR, np.asarray(nb["gaiaBpRp"]))
+        nb["bcNSatCore"] = 3
+        t2 = vstack([t, nb])
+        info = sat.applySaturationCorrection(t2, bad, verbose=False)
+        own = np.asarray(t2["satNotOwn"])
+        self.assertTrue(own[len(t):].all())
+        self.assertFalse(own[:len(rad)].any())               # the real saturated stars are not
+        self.assertEqual(info["nNotOwn"], 40)
+        np.testing.assert_array_equal(np.asarray(t2["psfMagCorr"])[len(t):], np.asarray(nb["psfMag"]))
+        np.testing.assert_array_equal(np.asarray(t2["psfMagCorrErr"])[len(t):], np.asarray(nb["psfMagErr"]))
+        self.assertLess(abs(info["after"]), 0.03)
+        t3 = vstack([t, nb])
+        sat.applySaturationCorrection(t3, bad, verbose=False, ownSatMargin=None)
+        self.assertFalse(np.asarray(t3["satNotOwn"]).any())
+        self.assertTrue(np.asarray(t3["satCorrApplied"])[len(t):].any())   # without it: corrected
+
     def testCorrectionFile(self):
         """saturation_correction.csv reads back as a plain CSV (all header lines commented)."""
         import tempfile
