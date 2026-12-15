@@ -107,6 +107,53 @@ class ExcludedRadiusTestCase(unittest.TestCase):
                                sat.excludedRadius(bad, [20], [30])[0])
 
 
+
+class PredictorTestCase(unittest.TestCase):
+    """The other measures of how saturated a star is (`satPredictor`)."""
+
+    def testMaskedAreaRadius(self):
+        bad = np.zeros((100, 100), np.uint8)
+        _disk(bad, 40.3, 50.2, 6.0)
+        r = sat.maskedAreaRadius(bad, [40.3, 80.0], [50.2, 80.0])
+        self.assertAlmostEqual(r[0], 6.0, delta=0.3)
+        self.assertEqual(r[1], 0.0)                                  # nothing masked nearby
+        bad[50:53, 40:95] = 1                                        # a bleed trail
+        self.assertGreater(sat.maskedAreaRadius(bad, [40.3], [50.2])[0], 7.0)      # was 6
+        self.assertAlmostEqual(sat.excludedRadius(bad, [40.3], [50.2])[0], 6.5, delta=0.6)  # ignores it
+        self.assertLess(sat.excludedRadius(bad, [40.3], [50.2], percentile=25)[0],
+                        sat.excludedRadius(bad, [40.3], [50.2], percentile=75)[0] + 1e-9)
+
+    def testSatPredictor(self):
+        t, bad, rad = _catalogue(nSat=20, nFaint=10)
+        r = sat.satPredictor(t, bad, "radius")
+        np.testing.assert_allclose(r[:20], rad, atol=0.6)
+        self.assertTrue(np.isnan(r[20:]).all())                      # unsaturated: NaN
+        np.testing.assert_allclose(sat.satPredictor(t, bad, "areaRadius")[:20], rad, atol=0.6)
+        np.testing.assert_array_equal(sat.satPredictor(t, bad, "psfMag")[:20], np.asarray(t["psfMag"])[:20])
+        with self.assertRaises(ValueError):
+            sat.satPredictor(t, bad, "colour")
+
+    def testComparePredictors(self):
+        """The fake error depends on the radius only: radius wins, the magnitude does not help."""
+        t, bad, _ = _catalogue()
+        rows = {r_["predictor"]: r_ for r_ in sat.comparePredictors(t, bad)}
+        self.assertEqual(set(rows), set(sat.PREDICTORS))
+        self.assertGreater(rows["radius"]["coverage"], 0.6)
+        self.assertLess(abs(rows["radius"]["median"]), 0.02)
+        self.assertLess(rows["radius"]["scatter"], 0.05)
+        self.assertLess(rows["areaRadius"]["scatter"], 0.05)          # disks: the same thing
+        self.assertGreater(rows["psfMag"]["scatter"], 2 * rows["radius"]["scatter"])
+
+    def testPredictorOption(self):
+        t, bad, _ = _catalogue()
+        info = sat.applySaturationCorrection(t, bad, verbose=False, predictor="areaRadius")
+        self.assertTrue(info["applied"])
+        self.assertEqual(t.meta["SATPRED"], "areaRadius")
+        d, _ = sat.gaiaColourResiduals(t, magColumn="psfMagCorr")
+        on = np.asarray(t["satCorrApplied"]) & ~np.asarray(t["satCorrExtrap"])
+        self.assertLess(abs(np.median(d[on])), 0.03)
+
+
 class CurveTestCase(unittest.TestCase):
     """`correctionCurve`: adaptive bins, gaps and jumps; `gaiaColourResiduals`."""
 
@@ -237,11 +284,15 @@ class ApplyTestCase(unittest.TestCase):
         self.assertLess(abs(np.median(d[:nSat][on[:nSat]])), 0.03)        # was +0.2 .. +0.5
         self.assertLess(abs(info["after"]), 0.03)
         self.assertGreater(info["before"], 0.2)
-        # stars beyond the jump at 12 px are left alone
-        self.assertFalse(on[:nSat][rad > 12.6].any())
+        # stars beyond the jump at 12 px are not corrected (flagged, with a large error)
+        ext = np.asarray(t["satCorrExtrap"])
+        beyond = np.r_[rad > 12.6, np.zeros(len(t) - nSat, bool)]
+        self.assertTrue(ext[beyond].all())
+        np.testing.assert_array_equal(np.asarray(t["psfMagCorr"])[beyond], before[beyond])
+        self.assertTrue((np.asarray(t["psfMagCorrErr"])[beyond] > 0.2).all())
         np.testing.assert_array_equal(np.asarray(t["psfMagCorr"])[~on], before[~on])
         self.assertEqual(t.meta["SATCORR"], "applied")
-        self.assertEqual(t.meta["SATNAPP"], int(on.sum()))
+        self.assertEqual(t.meta["SATNAPP"] + t.meta["SATNXTR"], int(on.sum()))
         self.assertLessEqual(t.meta["SATRMAX"], 12.5)
 
     def testCorrectedError(self):
@@ -270,6 +321,27 @@ class ApplyTestCase(unittest.TestCase):
         self.assertLess(abs(np.median(d[unsat])), 0.004)                   # zero on the median (was 0.011)
         self.assertLess(abs(np.median(d[:len(rad)][on[:len(rad)]]) - np.median(d[unsat])), 0.02)
 
+    def testExtrapolation(self):
+        """Stars outside the curve: its nearest end, flagged, with a larger error; or left alone."""
+        t, bad, rad = _catalogue()
+        info = sat.applySaturationCorrection(t, bad, verbose=False, curveKw=dict(minRadius=7.0))
+        low = np.asarray(t["satRadius"]) < info["edges"][0, 0]       # below the curve (NaN: False)
+        self.assertGreater(low.sum(), 20)
+        ext = np.asarray(t["satCorrExtrap"])
+        self.assertTrue(ext[low].all())
+        np.testing.assert_allclose(np.asarray(t["satCorr"])[low], info["medians"][0])
+        np.testing.assert_allclose(np.asarray(t["psfMagCorrErr"])[low],
+                                   np.hypot(0.005, t.meta["SATXERR"]), rtol=1e-6)
+        self.assertEqual(info["nExtrap"], int(ext.sum()))
+        self.assertFalse(ext[len(rad):].any())                          # unsaturated: never
+        t2, bad2, _ = _catalogue()
+        info2 = sat.applySaturationCorrection(t2, bad2, verbose=False, curveKw=dict(minRadius=7.0),
+                                              extrapolate=False)
+        low = np.asarray(t2["satRadius"]) < info2["edges"][0, 0]
+        self.assertEqual(info2["nExtrap"], 0)
+        self.assertFalse(np.asarray(t2["satCorrApplied"])[low].any())
+        np.testing.assert_array_equal(np.asarray(t2["psfMagCorr"])[low], np.asarray(t2["psfMag"])[low])
+
     def testCorrectionFile(self):
         """saturation_correction.csv reads back as a plain CSV (all header lines commented)."""
         import tempfile
@@ -283,6 +355,26 @@ class ApplyTestCase(unittest.TestCase):
         self.assertEqual(c.colnames, ["radiusPx", "deltaMag", "errMag", "nStars", "rLo", "rHi", "scatterMag"])
         self.assertEqual(len(c), len(info["centres"]))
         np.testing.assert_allclose(c["deltaMag"], info["medians"], atol=1e-5)
+
+    def testSmoothScatter(self):
+        """A straight line through the bins' scatter, clipped to their range; few bins: the total."""
+        c = np.array([5.0, 6.0, 7.0, 8.0, 9.0])
+        f = sat.smoothScatter(c, 0.05 + 0.01 * (c - 5) + np.array([0.01, -0.01, 0.01, -0.01, 0.0]),
+                              np.full(5, 50), 0.2)
+        np.testing.assert_allclose(f(c), 0.05 + 0.01 * (c - 5), atol=0.006)
+        self.assertAlmostEqual(float(f(2.0)), float(f(5.0)))            # constant beyond the ends
+        self.assertTrue(np.all(np.diff(f(np.linspace(5, 9, 50))) >= 0))  # no bands: smooth
+        np.testing.assert_array_equal(sat.smoothScatter(c[:2], [0.1, 0.2], [9, 9], 0.3)(c), 0.3)
+
+    def testCorrectedErrorIsSmooth(self):
+        """psfMagCorrErr of the corrected stars follows the radius smoothly (no bands)."""
+        t, bad, rad = _catalogue(satNoise=0.10)
+        sat.applySaturationCorrection(t, bad, verbose=False)
+        on = np.asarray(t["satCorrApplied"]) & ~np.asarray(t["satCorrExtrap"])
+        r, e = np.asarray(t["satPredictor"])[on], np.asarray(t["psfMagCorrErr"])[on]
+        o = np.argsort(r)
+        d = np.diff(e[o])
+        self.assertTrue(np.all(d >= -1e-12) or np.all(d <= 1e-12))       # monotonic in radius
 
     def testCorrectionScatter(self):
         r = np.r_[np.full(50, 5.5), np.full(50, 8.5), np.full(3, 11.5)]

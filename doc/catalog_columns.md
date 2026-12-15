@@ -163,18 +163,25 @@ Every threshold of the curve comes from the data (`correctionCurve`):
   (`SATFIT0`, `SATFIT1`); faint stars are avoided because their Gaia colours are noisy;
 - it is applied if at least two bins qualify (there is no fixed minimum number of stars).
 
-Stars outside the curve's range are not corrected, nor are those whose centre is not masked
-(`satRadius` < 1 px).  The curve is written to `saturation_correction.csv` in the run directory
+Saturated stars outside the curve's range (including those whose centre is not masked,
+`satRadius` < 1 px) get the value of the curve's nearest end, are flagged in `satCorrExtrap`, and
+carry a larger `psfMagCorrErr`.  Beyond a curve that ends at a jump, the last value is known to be
+wrong: those stars are flagged but left uncorrected.  `crowdDetector.py stitch --no-sat-extrapolate`
+leaves every star outside the range uncorrected.  The curve is a function of `satRadius` by default;
+`--sat-predictor` makes it a function of another measure (`satPredictor`; compare them with
+`examples/sat_predictor_compare.py`).  The curve is written to `saturation_correction.csv` in the run directory
 (columns `radiusPx`, `deltaMag`, `errMag`, `nStars`, `rLo`, `rHi`).  Stitching an existing run again
 adds or refreshes these columns without refitting.
 
 | Column | Type | Unit | Description |
 | --- | --- | --- | --- |
 | `satRadius` | float | px | Saturated stars: median over 32 directions of the distance to the first usable pixel of the fit's bad-pixel mask (so a bleed trail or a saturated neighbour in a few directions does not count); NaN for unsaturated stars |
+| `satPredictor` | float | px or mag | What the curve is a function of (`SATPRED`): `radius` = `satRadius`; `radiusP25` = 25th percentile over directions; `areaRadius` = sqrt(area / π) of the whole masked area the star sits in (trails included); `psfMag` = the star's fitted magnitude.  NaN for unsaturated stars |
 | `satCorr` | float | mag | Correction subtracted (0 where not applied) |
-| `satCorrApplied` | bool | – | The correction was applied (saturated, with `satRadius` inside the curve's range) |
+| `satCorrApplied` | bool | – | The correction was applied: saturated, inside the curve's range, or outside it by extrapolation (`satCorrExtrap`) |
+| `satCorrExtrap` | bool | – | Saturated star outside the curve's range: corrected with the curve's nearest end (or not at all beyond a jump), error from the curve's spread.  Cut these for the cleanest bright end |
 | `psfMagCorr` | float | mag (AB) | `psfMag − satCorr`: use it instead of `psfMag` for bright stars.  `psfMag` itself is kept as fitted |
-| `psfMagCorrErr` | float | mag | The error to use with `psfMagCorr`: `psfMagErr` for stars the correction did not touch; for corrected saturated stars, `psfMagErr` plus, in quadrature, the scatter of the calibration stars around the curve at their radius, beyond the scatter unsaturated stars show against Gaia (`SATFLOOR`).  `psfMagErr` alone counts only the wings' photons, not how well the masked core's light is recovered (0.1–0.2 mag on LSSTCam, against 3–10 mmag).  Per-bin values in `saturation_correction.csv` (`scatterMag`), overall in `SATSCAT` |
+| `psfMagCorrErr` | float | mag | The error to use with `psfMagCorr`: `psfMagErr` for stars the correction did not touch; for corrected saturated stars, `psfMagErr` plus, in quadrature, the scatter of the calibration stars around the curve at their radius (a straight line through the bins' values, so the errors vary smoothly), beyond the scatter unsaturated stars show against Gaia (`SATFLOOR`); for `satCorrExtrap` stars, the overall scatter plus the curve's spread (`SATXERR`), or the size of its last value beyond a jump.  `psfMagErr` alone counts only the wings' photons, not how well the masked core's light is recovered (0.1–0.2 mag on LSSTCam, against 3–10 mmag).  Per-bin values in `saturation_correction.csv` (`scatterMag`), overall in `SATSCAT` |
 
 ## Header keywords (table metadata)
 
@@ -194,8 +201,11 @@ shortened to 8-character keywords.
 | `GAIASYS` | `GAIASYS` | – | System of `gaiaG` (Vega from the Gaia archive, or AB from the reference catalogue) |
 | `SATCORR` | `SATCORR` | – | `detector_catalog.fits`: `applied`, or `not applied: <reason>` |
 | `SATNCAL` | `SATNCAL` | – | Saturated Gaia stars the correction curve was measured on |
-| `SATNAPP` | `SATNAPP` | – | Saturated stars corrected |
-| `SATRMIN`, `SATRMAX` | same | px | `satRadius` range corrected (only when applied) |
+| `SATNAPP` | `SATNAPP` | – | Saturated stars corrected inside the curve's range |
+| `SATRMIN`, `SATRMAX` | same | px or mag | `satPredictor` range of the curve (only when applied) |
+| `SATPRED` | `SATPRED` | – | What the curve is a function of (`satPredictor`) |
+| `SATNXTR` | `SATNXTR` | – | Saturated stars outside the curve's range (`satCorrExtrap`) |
+| `SATXERR` | `SATXERR` | mag | Correction error given to them (overall scatter and the curve's spread in quadrature) |
 | `SATFIT0`, `SATFIT1` | same | mag | `psfMag` range the colour term of the correction was fitted on (only when applied) |
 
 The tile files' primary header also has `X0`, `Y0` (fit-box origin), `IX0`, `IY0`, `IX1`, `IY1`

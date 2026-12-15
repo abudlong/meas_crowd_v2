@@ -27,7 +27,8 @@
                             [--region XMIN XMAX YMIN YMAX]  (test on part of the detector)
                             [--config stellar|crowded|FILE.json]
                             [--plots none|sample|all] [--all-source-pages]
-    crowdDetector.py stitch [--out DIR] [--no-sat-correction]  (mosaic + merged catalogue)
+    crowdDetector.py stitch [--out DIR] [--no-sat-correction] [--sat-predictor NAME] [--no-sat-extrapolate]
+                            (mosaic + merged catalogue)
     crowdDetector.py plot   [--out DIR] [--view XMIN XMAX YMIN YMAX] [--png FILE]
 
 DIR defaults to $MEAS_CROWD_OUT if set, else DEFAULT_OUT below.
@@ -53,7 +54,11 @@ set the limits.
 radius where each star's usable pixels start (satRadius), measured on the detector's own saturated
 Gaia stars and written to DIR/saturation_correction.csv (lsst.meas.crowd.saturation).  psfMag is
 kept as fitted.  Stitching an existing run again adds or refreshes the correction without refitting;
---no-sat-correction leaves psfMagCorr = psfMag.
+--no-sat-correction leaves psfMagCorr = psfMag.  Saturated stars outside the curve's range get the
+value of its nearest end and a larger psfMagCorrErr, flagged in satCorrExtrap (--no-sat-extrapolate:
+left uncorrected).  --sat-predictor makes the curve a function of another measure of how saturated a
+star is: radiusP25 (25th percentile over directions), areaRadius (size of the whole masked area,
+trails included) or psfMag (the star's own fitted magnitude).
 """
 
 import argparse
@@ -131,6 +136,12 @@ def main(argv=None):
     s.add_argument("--out", default=out, help=outHelp)
     s.add_argument("--no-sat-correction", action="store_true",
                    help="do not apply the Gaia-calibrated saturated-star correction (psfMagCorr = psfMag)")
+    s.add_argument("--sat-predictor", default="radius", choices=("radius", "radiusP25", "areaRadius", "psfMag"),
+                   help="what the saturated-star correction is a curve of (default radius; compare them "
+                        "with examples/sat_predictor_compare.py)")
+    s.add_argument("--no-sat-extrapolate", action="store_true",
+                   help="leave saturated stars outside the curve's range uncorrected (default: the "
+                        "curve's nearest end, flagged in satCorrExtrap, with a larger psfMagCorrErr)")
 
     p = sub.add_parser("plot", help="data | model | residual | residual/sigma of the mosaic")
     p.add_argument("--out", default=out, help=outHelp)
@@ -164,7 +175,9 @@ def main(argv=None):
                           psfFallbackMaxApPsf=args.psf_fallback_ap_psf,
                           psfFallbackMaxFwhmRatio=args.psf_fallback_fwhm_ratio)
     elif args.cmd == "stitch":
-        detector.stitchTiles(args.out, satCorrection=not args.no_sat_correction)
+        detector.stitchTiles(args.out, satCorrection=not args.no_sat_correction,
+                             satCorrectionKw=dict(predictor=args.sat_predictor,
+                                                  extrapolate=not args.no_sat_extrapolate))
     else:
         mosaic = detector.stitchTiles(args.out, verbose=False)
         png = args.png or os.path.join(args.out, "detector_view.png")

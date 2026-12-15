@@ -1436,7 +1436,9 @@ def _saturationCorrection(catalog, bad, x0, y0, outDir, enabled, kw, verbose):
         n = len(catalog)
         catalog["satRadius"] = np.full(n, np.nan)
         catalog["satCorr"] = np.zeros(n)
+        catalog["satPredictor"] = np.full(n, np.nan)
         catalog["satCorrApplied"] = np.zeros(n, bool)
+        catalog["satCorrExtrap"] = np.zeros(n, bool)
         catalog["psfMagCorr"] = np.asarray(catalog["psfMag"], float)
         catalog["psfMagCorrErr"] = (np.asarray(catalog["psfMagErr"], float) if "psfMagErr" in catalog.colnames
                                     else np.full(n, np.nan))

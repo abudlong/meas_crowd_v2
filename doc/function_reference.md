@@ -2,7 +2,7 @@
 
 Every public function and class of `lsst.meas.crowd`: what it does, its parameters (with types and defaults) and what it returns.  Generated from the docstrings by `doc/make_function_reference.py`; do not edit by hand (run `python doc/make_function_reference.py` after changing a docstring).  How the pipeline fits together is in [pipeline_guide.md](pipeline_guide.md); the output catalogue in [catalog_columns.md](catalog_columns.md).
 
-210 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
+214 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
 
 ## Start here
 
@@ -36,7 +36,7 @@ Every public function and class of `lsst.meas.crowd`: what it does, its paramete
 | [`stagePlots`](#stageplots) | plots of the intermediate stages and pass-to-pass comparison | 6 |
 | [`sourcePlots`](#sourceplots) | per-source cutouts, cross-sections and magnitudes | 3 |
 | [`detector`](#detector) | whole-detector runs: tiles, stitching, mosaic and tile plots | 20 |
-| [`saturation`](#saturation) | the Gaia-calibrated correction of saturated stars' magnitudes (psfMagCorr) | 6 |
+| [`saturation`](#saturation) | the Gaia-calibrated correction of saturated stars' magnitudes (psfMagCorr) | 10 |
 | [`runPlots`](#runplots) | write every plot of a run, of the detector-level PSF, or of chosen tiles | 4 |
 | [`fastKernels`](#fastkernels) | fast PSF stamps (C++ with a NumPy fallback) | 6 |
 | [`sparseSolver`](#sparsesolver) | the sparse joint-fit solver: pipe_crowd's Eigen LSCG with an x >= 0 active set | 4 |
@@ -2604,15 +2604,19 @@ Gaia-calibrated correction of the magnitudes of saturated stars.
 | Name | Summary |
 | --- | --- |
 | [`excludedRadius`](#saturationexcludedradius) | Distance from each position to the first usable pixel, as the median over directions. |
+| [`maskedAreaRadius`](#saturationmaskedarearadius) | Size of the masked area each position sits in, as the radius of a disk of the same area. |
+| [`satPredictor`](#saturationsatpredictor) | One measure of how saturated each saturated star is. |
 | [`gaiaColourResiduals`](#saturationgaiacolourresiduals) | ``mag - G - f(BP - RP)``, with the colour term fitted to the unsaturated stars. |
 | [`correctionCurve`](#saturationcorrectioncurve) | Median of ``delta`` against ``radius`` in adaptive bins, over the radii where it is well measured. |
 | [`correctionScatter`](#saturationcorrectionscatter) | Scatter of corrected saturated stars around Gaia, per curve bin, beyond ``floor``. |
-| [`applySaturationCorrection`](#saturationapplysaturationcorrection) | Add ``satRadius``, ``satCorr``, ``satCorrApplied``, ``psfMagCorr`` and ``psfMagCorrErr``. |
+| [`smoothScatter`](#saturationsmoothscatter) | The corrected stars' scatter as a smooth function of the predictor. |
+| [`applySaturationCorrection`](#saturationapplysaturationcorrection) | Add ``satRadius``, ``satPredictor``, ``satCorr``, ``satCorrApplied``, ``satCorrExtrap``, ``psfMagCorr`` and ``psfMagCorrErr``. |
 | [`writeCorrectionFile`](#saturationwritecorrectionfile) | Write an applied correction (`applySaturationCorrection`'s ``info``) as CSV. |
+| [`comparePredictors`](#saturationcomparepredictors) | How well each `satPredictor` corrects the saturated Gaia stars, by cross-validation. |
 
 ### saturation.excludedRadius
 
-`excludedRadius(bad, x, y, x0=0, y0=0, nAngles=32, rMax=30.0, step=0.5)`
+`excludedRadius(bad, x, y, x0=0, y0=0, nAngles=32, rMax=30.0, step=0.5, percentile=50.0)`
 
 Distance from each position to the first usable pixel, as the median over directions.
 
@@ -2624,10 +2628,46 @@ Distance from each position to the first usable pixel, as the median over direct
 | `nAngles` | `int`, optional | Directions sampled. |
 | `rMax` | `float`, optional | Largest radius searched [px]; a direction masked all the way counts as ``rMax``. |
 | `step` | `float`, optional | Radial step [px]. |
+| `percentile` | `float`, optional | Percentile over directions (50: the median; lower values follow the core's shortest extent and ignore trails even more). |
 
 | Returns | Type | Description |
 | --- | --- | --- |
-| `radius` | `numpy.ndarray` | Per position: the median over directions of the first radius whose pixel is usable (0 = the centre pixel itself is usable).  Directions leaving the mask's area are ignored; NaN if every direction does. |
+| `radius` | `numpy.ndarray` | Per position: the median (``percentile``) over directions of the first radius whose pixel is usable (0 = the centre pixel itself is usable).  Directions leaving the mask's area are ignored; NaN if every direction does. |
+
+### saturation.maskedAreaRadius
+
+`maskedAreaRadius(bad, x, y, x0=0, y0=0, half=30)`
+
+Size of the masked area each position sits in, as the radius of a disk of the same area.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `bad` | `numpy.ndarray` | 2-d mask, non-zero = pixel excluded from the fit. |
+| `x, y` | array-like | Positions [px, in the coordinates of ``bad`` shifted by ``x0``, ``y0``]. |
+| `x0, y0` | `int`, optional | Coordinates of ``bad[0, 0]``. |
+| `half` | `int`, optional | Half-size of the box searched [px]; pixels of the area outside it are not counted. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `radius` | `numpy.ndarray` | ``sqrt(n / pi)`` with ``n`` the masked pixels connected to the position's pixel (or to the nearest masked pixel within 2 px) inside the box; 0 if there is none.  Bleed trails and merged neighbours count, unlike in `excludedRadius`. |
+
+### saturation.satPredictor
+
+`satPredictor(cat, bad, name, x0=0, y0=0, radius=None)`
+
+One measure of how saturated each saturated star is.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `cat` | `astropy.table.Table` | Catalogue with ``x``, ``y``, ``psfMag`` and ``bcNSatCore``. |
+| `bad` | `numpy.ndarray` | Bad-pixel mask of the fit (non-zero = excluded). |
+| `name` | `str` | ``"radius"``: `excludedRadius` (median over directions); ``"radiusP25"``: its 25th percentile; ``"areaRadius"``: `maskedAreaRadius`; ``"psfMag"``: the star's own fitted magnitude (brightness measured from the wings). |
+| `x0, y0` | `int`, optional | Coordinates of ``bad[0, 0]``. |
+| `radius` | `numpy.ndarray`, optional | ``"radius"`` already computed (per row), to save time. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `value` | `numpy.ndarray` | Per row; NaN for unsaturated stars and where it cannot be measured. |
 
 ### saturation.gaiaColourResiduals
 
@@ -2658,7 +2698,7 @@ The colour term's shape is a clipped least-squares polynomial; its zero is then 
 
 ### saturation.correctionCurve
 
-`correctionCurve(radius, delta, cellPx=0.5, targetErr=None, targetFrac=0.2, minTargetErr=0.02, minPerBin=8, maxBinPx=None, widthFactor=3.0, nSigma=4.0, stepFactor=2.5, maxRadius=None, minRadius=1.0)`
+`correctionCurve(radius, delta, cellPx=0.5, targetErr=None, targetFrac=0.2, minTargetErr=0.02, minPerBin=8, maxBinPx=None, widthFactor=3.0, nSigma=4.0, stepFactor=2.5, maxRadius=None, minRadius=1.0, returnCut=False)`
 
 Median of ``delta`` against ``radius`` in adaptive bins, over the radii where it is well measured.
 
@@ -2681,6 +2721,7 @@ Stars with a radius below ``minRadius`` (centre not masked: nothing excluded) ar
 | `stepFactor` | `float`, optional | ... and than this many times any other step in the same direction. |
 | `maxRadius` | `float`, optional | Largest bin centre [px] (None = no limit). |
 | `minRadius` | `float`, optional | Smallest radius used [px]. |
+| `returnCut` | `bool`, optional | Also return whether the curve ends before a jump (beyond it, its last value is wrong). |
 
 | Returns | Type | Description |
 | --- | --- | --- |
@@ -2688,6 +2729,7 @@ Stars with a radius below ``minRadius`` (centre not masked: nothing excluded) ar
 | `counts` | `numpy.ndarray` | Stars per bin. |
 | `errors` | `numpy.ndarray` | Standard error of each median [mag]. |
 | `edges` | `numpy.ndarray` | (n, 2) radius range of each bin [px]. |
+| `endsAtJump` | `bool` | Only with ``returnCut``. |
 
 ### saturation.correctionScatter
 
@@ -2707,13 +2749,33 @@ Scatter of corrected saturated stars around Gaia, per curve bin, beyond ``floor`
 | `scatter` | `numpy.ndarray` | Per bin [mag] (NaN without stars). |
 | `total` | `float` | The same for all of them together. |
 
+### saturation.smoothScatter
+
+`smoothScatter(centres, scatters, counts, total)`
+
+The corrected stars' scatter as a smooth function of the predictor.
+
+Each bin's scatter is measured on a few dozen stars, so the bins scatter around the trend; given bin by bin, the corrected stars' errors fall into horizontal bands.  This is a straight line through the bins (weighted by their numbers of stars), kept between the smallest and largest bin value, and constant beyond the first and last bins.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `centres, scatters` | array-like | Per bin: predictor value and scatter [mag] (`correctionScatter`; non-finite ignored). |
+| `counts` | array-like | Stars per bin. |
+| `total` | `float` | Overall scatter, used when fewer than 3 bins have a value. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `f` | callable | Scatter [mag] at any predictor value. |
+
 ### saturation.applySaturationCorrection
 
-`applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None, verbose=True)`
+`applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None, verbose=True, predictor='radius', extrapolate=True)`
 
-Add ``satRadius``, ``satCorr``, ``satCorrApplied``, ``psfMagCorr`` and ``psfMagCorrErr``.
+Add ``satRadius``, ``satPredictor``, ``satCorr``, ``satCorrApplied``, ``satCorrExtrap``, ``psfMagCorr`` and ``psfMagCorrErr``.
 
-``psfMagCorrErr`` is ``psfMagErr`` for every star the correction did not touch; for a corrected one, ``psfMagErr`` plus, in quadrature, the scatter of the calibration stars around the curve at its radius (`correctionScatter`, beyond what unsaturated stars show against Gaia).  The fit's ``psfMagErr`` counts the photons of the wings only, not how well the masked core's light is recovered, which dominates: on LSSTCam 0.1-0.2 mag against 3-10 mmag.
+The curve is a function of ``predictor`` (`satPredictor`; ``satRadius`` is always the median radius).  With ``extrapolate``, a saturated star outside the curve's range gets the value of the curve's nearest end (one whose predictor cannot be measured: the median of the curve), is flagged in ``satCorrExtrap``, and its correction error is the scatter of all corrected stars plus, in quadrature, the spread of the curve (the robust sigma of its bin values): the correction could be anywhere on the curve.  Beyond a curve that ends at a jump (`correctionCurve`) the last value is known to be wrong: those stars are flagged but not corrected, with the size of the curve's last value as their error.  Without ``extrapolate`` such stars keep ``psfMag``.
+
+``psfMagCorrErr`` is ``psfMagErr`` for every star the correction did not touch; for a corrected one, ``psfMagErr`` plus, in quadrature, the scatter of the calibration stars around the curve at its radius (`correctionScatter`, beyond what unsaturated stars show against Gaia, smoothed over the bins by `smoothScatter`).  The fit's ``psfMagErr`` counts the photons of the wings only, not how well the masked core's light is recovered, which dominates: on LSSTCam 0.1-0.2 mag against 3-10 mmag.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -2724,10 +2786,12 @@ Add ``satRadius``, ``satCorr``, ``satCorrApplied``, ``psfMagCorr`` and ``psfMagC
 | `curveKw` | `dict`, optional | Keyword arguments of `correctionCurve`. |
 | `colourKw` | `dict`, optional | Keyword arguments of `gaiaColourResiduals`. |
 | `verbose` | `bool`, optional | Print a summary. |
+| `predictor` | `str`, optional | What the curve is a function of (`PREDICTORS`). |
+| `extrapolate` | `bool`, optional | Correct saturated stars outside the curve's range too (see above). |
 
 | Returns | Type | Description |
 | --- | --- | --- |
-| `info` | `dict` | ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars used), ``nApplied``, ``centres``, ``medians``, ``counts``, ``errors``, ``edges`` (the curve), ``coef`` and ``fitMag`` (colour term and the magnitude range it was fitted on), ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` / ``SATRMAX`` (radius range corrected, px) and ``SATFIT0`` / ``SATFIT1`` (colour-term range). Also ``scatters`` (per bin) and ``scatter`` (all), the corrected stars' own scatter around Gaia, and ``floor`` (the unsaturated stars'); ``cat.meta`` ``SATSCAT`` and ``SATFLOOR``. |
+| `info` | `dict` | ``predictor``, ``nExtrap`` (stars corrected by extrapolation), ``applied`` (bool), ``reason`` (why not, else ""), ``nCalib`` (saturated Gaia stars used), ``nApplied``, ``centres``, ``medians``, ``counts``, ``errors``, ``edges`` (the curve), ``coef`` and ``fitMag`` (colour term and the magnitude range it was fitted on), ``before`` / ``after`` (median Gaia residual of the calibration stars inside the curve's range, uncorrected / corrected).  ``cat.meta`` gets ``SATCORR`` (``"applied"`` or ``"not applied: <reason>"``), ``SATNCAL``, ``SATNAPP`` and, when applied, ``SATRMIN`` / ``SATRMAX`` (radius range corrected, px) and ``SATFIT0`` / ``SATFIT1`` (colour-term range). Also ``scatters`` (per bin) and ``scatter`` (all), the corrected stars' own scatter around Gaia, and ``floor`` (the unsaturated stars'); ``cat.meta`` ``SATSCAT`` and ``SATFLOOR``. |
 
 ### saturation.writeCorrectionFile
 
@@ -2741,6 +2805,28 @@ Every header line starts with ``#``, so ``Table.read(path, format="ascii.csv", c
 | --- | --- | --- |
 | `path` | `str` | File to write (normally ``SAT_CORRECTION_FILE`` in the run directory). |
 | `info` | `dict` | Result of `applySaturationCorrection` with ``applied`` True (``centres``, ``medians``, ``errors``, ``counts``, ``edges``, ``fitMag``; ``scatters`` and ``floor`` if present). |
+
+### saturation.comparePredictors
+
+`comparePredictors(cat, bad, x0=0, y0=0, predictors=('radius', 'radiusP25', 'areaRadius', 'psfMag'), nFold=5, seed=0, colourKw=None, curveKw=None)`
+
+How well each `satPredictor` corrects the saturated Gaia stars, by cross-validation.
+
+The calibration stars are split into ``nFold`` groups; each group is corrected with the curve built from the others (`correctionCurve`, as `applySaturationCorrection` does), so a predictor is not rewarded for fitting its own noise.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `cat` | `astropy.table.Table` | Detector catalogue (as for `applySaturationCorrection`; not changed). |
+| `bad` | `numpy.ndarray` | Bad-pixel mask of the fit. |
+| `x0, y0` | `int`, optional | Coordinates of ``bad[0, 0]``. |
+| `predictors` | sequence of `str`, optional | Names from `PREDICTORS`. |
+| `nFold` | `int`, optional | Cross-validation groups. |
+| `seed` | `int`, optional | Random seed of the split. |
+| `colourKw, curveKw` | `dict`, optional | As for `applySaturationCorrection`. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `rows` | `list` [`dict`] | Per predictor: ``predictor``, ``nCalib``, ``coverage`` (share of the calibration stars inside their curve's range), ``median`` and ``scatter`` of their residual after the correction [mag], ``ownScatter`` (beyond the unsaturated stars' ``floor``), ``floor``, ``nBins`` of the curve from all of them and its range ``lo``-``hi``. |
 
 ## runPlots
 
