@@ -21,6 +21,7 @@
 
 """Tests of the Gaia-calibrated saturated-star correction (lsst.meas.crowd.saturation)."""
 
+import os
 import unittest
 
 import numpy as np
@@ -47,7 +48,7 @@ def _truth(r):
     return np.where(r < 12, 0.2 + 0.05 * (r - 6), -0.2)
 
 
-def _catalogue(nSat=500, nFaint=400, seed=0, size=2000, satNoise=0.0):
+def _catalogue(nSat=500, nFaint=400, seed=0, size=2000, satNoise=0.0, blendFrac=0.0):
     """Faint unsaturated Gaia stars plus saturated ones on masked disks of known radius."""
     rng = np.random.default_rng(seed)
     bad = np.zeros((size, size), np.uint8)
@@ -65,6 +66,8 @@ def _catalogue(nSat=500, nFaint=400, seed=0, size=2000, satNoise=0.0):
     noise = rng.normal(0, 0.02, nSat + nFaint)
     mag = G + np.polyval(COLOUR, bprp) + noise
     mag[:nSat] += _truth(rad) + rng.normal(0, 1, nSat) * satNoise
+    blend = np.r_[np.zeros(nSat, bool), rng.random(nFaint) < blendFrac]
+    mag[blend] -= rng.uniform(0.02, 0.3, blend.sum())          # crowding: one-sided, too bright
     t = Table()
     t["x"], t["y"] = np.concatenate([xs, xf]), np.concatenate([ys, yf])
     t["psfMag"] = mag
@@ -256,6 +259,30 @@ class ApplyTestCase(unittest.TestCase):
         sat.applySaturationCorrection(t, bad, verbose=False)
         on = np.asarray(t["satCorrApplied"])
         self.assertLess(np.median(np.asarray(t["psfMagCorrErr"])[on]), 0.02)
+
+    def testMedianScaleWithBlends(self):
+        """A one-sided blend tail in the unsaturated stars does not shift the saturated stars' scale."""
+        t, bad, rad = _catalogue(blendFrac=0.4, nFaint=1500)
+        sat.applySaturationCorrection(t, bad, verbose=False)
+        d, _ = sat.gaiaColourResiduals(t, magColumn="psfMagCorr")
+        on = np.asarray(t["satCorrApplied"])
+        unsat = np.asarray(t["bcNSatCore"]) == 0
+        self.assertLess(abs(np.median(d[unsat])), 0.004)                   # zero on the median (was 0.011)
+        self.assertLess(abs(np.median(d[:len(rad)][on[:len(rad)]]) - np.median(d[unsat])), 0.02)
+
+    def testCorrectionFile(self):
+        """saturation_correction.csv reads back as a plain CSV (all header lines commented)."""
+        import tempfile
+        from astropy.table import Table
+        t, bad, _ = _catalogue(satNoise=0.10)
+        info = sat.applySaturationCorrection(t, bad, verbose=False)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, sat.SAT_CORRECTION_FILE)
+            sat.writeCorrectionFile(path, info)
+            c = Table.read(path, format="ascii.csv", comment="#")
+        self.assertEqual(c.colnames, ["radiusPx", "deltaMag", "errMag", "nStars", "rLo", "rHi", "scatterMag"])
+        self.assertEqual(len(c), len(info["centres"]))
+        np.testing.assert_allclose(c["deltaMag"], info["medians"], atol=1e-5)
 
     def testCorrectionScatter(self):
         r = np.r_[np.full(50, 5.5), np.full(50, 8.5), np.full(3, 11.5)]

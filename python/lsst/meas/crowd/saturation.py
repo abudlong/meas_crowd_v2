@@ -45,7 +45,7 @@ Here that curve is measured on each detector against Gaia and taken out:
 `detector.stitchTiles` runs it on the stitched catalogue and its bad-pixel mosaic.
 """
 
-__all__ = ["SAT_CORRECTION_FILE", "excludedRadius", "gaiaColourResiduals", "correctionCurve",
+__all__ = ["SAT_CORRECTION_FILE", "excludedRadius", "gaiaColourResiduals", "correctionCurve", "writeCorrectionFile",
            "correctionScatter", "applySaturationCorrection"]
 
 import numpy as np
@@ -131,6 +131,10 @@ def gaiaColourResiduals(cat, fitMag=None, minSnr=50.0, order=3, bprpRange=(0.0, 
                         returnRange=False):
     """``mag - G - f(BP - RP)``, with the colour term fitted to the unsaturated stars.
 
+    The colour term's shape is a clipped least-squares polynomial; its zero is then set to the median
+    residual of the fit stars, so the unsaturated stars' median sits at 0 even when blends give them a
+    one-sided tail (the saturated stars' curve is a median too).
+
     Parameters
     ----------
     cat : `astropy.table.Table`
@@ -210,6 +214,11 @@ def gaiaColourResiduals(cat, fitMag=None, minSnr=50.0, order=3, bprpRange=(0.0, 
         if keep.sum() < 20:
             break
         coef = np.polyfit(xs[keep], ys[keep], order)
+    # put the zero on the median, not the (clipped) least-squares mean: in a crowded field blends
+    # give a one-sided tail of too-bright stars that pulls the mean; the saturated stars' curve is a
+    # median, so both sides of the saturation limit must be on the same (median) scale
+    coef = np.array(coef, float)
+    coef[-1] += float(np.median(ys - np.polyval(coef, xs)))
     delta[ok] = (mag - G - np.polyval(coef, bprp))[ok]
     return (delta, coef, fitMag) if returnRange else (delta, coef)
 
@@ -532,3 +541,31 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None,
         else:
             print(f"saturated-star correction not applied: {info['reason']}")
     return info
+
+
+def writeCorrectionFile(path, info):
+    """Write an applied correction (`applySaturationCorrection`'s ``info``) as CSV.
+
+    Every header line starts with ``#``, so ``Table.read(path, format="ascii.csv", comment="#")``
+    reads the columns ``radiusPx, deltaMag, errMag, nStars, rLo, rHi, scatterMag``.
+
+    Parameters
+    ----------
+    path : `str`
+        File to write (normally ``SAT_CORRECTION_FILE`` in the run directory).
+    info : `dict`
+        Result of `applySaturationCorrection` with ``applied`` True (``centres``, ``medians``,
+        ``errors``, ``counts``, ``edges``, ``fitMag``; ``scatters`` and ``floor`` if present).
+    """
+    scat = info.get("scatters", [])
+    with open(path, "w") as fh:
+        fh.write("# saturated-star correction of this detector: "
+                 "psfMagCorr = psfMag - deltaMag(satRadius), interpolated between bins; "
+                 f"colour term on {info['fitMag'][0]:.2f} < psfMag < {info['fitMag'][1]:.2f}\n"
+                 "# scatterMag = corrected stars' own scatter around Gaia (beyond the "
+                 f"unsaturated stars' {info.get('floor', np.nan):.4f}), added to psfMagErr in psfMagCorrErr\n"
+                 "radiusPx,deltaMag,errMag,nStars,rLo,rHi,scatterMag\n")
+        for i, (c, m, e, k, (lo, hi)) in enumerate(zip(info["centres"], info["medians"], info["errors"],
+                                                       info["counts"], info["edges"])):
+            sc = scat[i] if i < len(scat) else np.nan
+            fh.write(f"{c:.3f},{m:.5f},{e:.5f},{k},{lo:.2f},{hi:.2f},{sc:.5f}\n")

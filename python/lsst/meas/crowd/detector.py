@@ -1417,7 +1417,7 @@ def stitchTiles(outDir="detector_run", mosaicName="detector_mosaic.fits",
 
 def _saturationCorrection(catalog, bad, x0, y0, outDir, enabled, kw, verbose):
     """Run `saturation.applySaturationCorrection` for `stitchTiles`; never fails the stitch."""
-    from .saturation import SAT_CORRECTION_FILE, applySaturationCorrection
+    from .saturation import SAT_CORRECTION_FILE, applySaturationCorrection, writeCorrectionFile
     path = os.path.join(outDir, SAT_CORRECTION_FILE)
     if os.path.exists(path):
         os.remove(path)                       # a curve from an earlier stitch would be stale
@@ -1443,19 +1443,7 @@ def _saturationCorrection(catalog, bad, x0, y0, outDir, enabled, kw, verbose):
         catalog.meta["SATCORR"] = f"not applied: failed ({type(e).__name__})"
         return None
     if info["applied"]:
-        with open(path, "w") as fh:
-            fh.write("# saturated-star correction of this detector: "
-                     "psfMagCorr = psfMag - deltaMag(satRadius), interpolated between bins; "
-                     f"colour term on {info['fitMag'][0]:.2f} < psfMag < {info['fitMag'][1]:.2f}\n"
-                     f"scatterMag = corrected stars' own scatter around Gaia (beyond the "
-                     f"unsaturated stars' {info['floor']:.4f}), added to psfMagErr in psfMagCorrErr\n"
-                     "radiusPx,deltaMag,errMag,nStars,rLo,rHi,scatterMag\n")
-            scat = info.get("scatters", [])
-            for i, (c, m, e, k, (lo, hi)) in enumerate(zip(info["centres"], info["medians"],
-                                                           info["errors"], info["counts"],
-                                                           info["edges"])):
-                sc = scat[i] if i < len(scat) else np.nan
-                fh.write(f"{c:.3f},{m:.5f},{e:.5f},{k},{lo:.2f},{hi:.2f},{sc:.5f}\n")
+        writeCorrectionFile(path, info)
     return info
 
 
