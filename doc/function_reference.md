@@ -2,7 +2,7 @@
 
 Every public function and class of `lsst.meas.crowd`: what it does, its parameters (with types and defaults) and what it returns.  Generated from the docstrings by `doc/make_function_reference.py`; do not edit by hand (run `python doc/make_function_reference.py` after changing a docstring).  How the pipeline fits together is in [pipeline_guide.md](pipeline_guide.md); the output catalogue in [catalog_columns.md](catalog_columns.md).
 
-214 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
+215 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
 
 ## Start here
 
@@ -36,7 +36,7 @@ Every public function and class of `lsst.meas.crowd`: what it does, its paramete
 | [`stagePlots`](#stageplots) | plots of the intermediate stages and pass-to-pass comparison | 6 |
 | [`sourcePlots`](#sourceplots) | per-source cutouts, cross-sections and magnitudes | 3 |
 | [`detector`](#detector) | whole-detector runs: tiles, stitching, mosaic and tile plots | 20 |
-| [`saturation`](#saturation) | the Gaia-calibrated correction of saturated stars' magnitudes (psfMagCorr) | 10 |
+| [`saturation`](#saturation) | the Gaia-calibrated correction of saturated stars' magnitudes (psfMagCorr) | 11 |
 | [`runPlots`](#runplots) | write every plot of a run, of the detector-level PSF, or of chosen tiles | 4 |
 | [`fastKernels`](#fastkernels) | fast PSF stamps (C++ with a NumPy fallback) | 6 |
 | [`sparseSolver`](#sparsesolver) | the sparse joint-fit solver: pipe_crowd's Eigen LSCG with an x >= 0 active set | 4 |
@@ -2610,6 +2610,7 @@ Gaia-calibrated correction of the magnitudes of saturated stars.
 | [`correctionCurve`](#saturationcorrectioncurve) | Median of ``delta`` against ``radius`` in adaptive bins, over the radii where it is well measured. |
 | [`correctionScatter`](#saturationcorrectionscatter) | Scatter of corrected saturated stars around Gaia, per curve bin, beyond ``floor``. |
 | [`smoothScatter`](#saturationsmoothscatter) | The corrected stars' scatter as a smooth function of the predictor. |
+| [`magnitudeScatter`](#saturationmagnitudescatter) | The corrected stars' own scatter around Gaia as a smooth function of their corrected magnitude. |
 | [`applySaturationCorrection`](#saturationapplysaturationcorrection) | Add ``satRadius``, ``satPredictor``, ``satCorr``, ``satCorrApplied``, ``satCorrExtrap``, ``psfMagCorr`` and ``psfMagCorrErr``. |
 | [`writeCorrectionFile`](#saturationwritecorrectionfile) | Write an applied correction (`applySaturationCorrection`'s ``info``) as CSV. |
 | [`comparePredictors`](#saturationcomparepredictors) | How well each `satPredictor` corrects the saturated Gaia stars, by cross-validation. |
@@ -2767,15 +2768,37 @@ Each bin's scatter is measured on a few dozen stars, so the bins scatter around 
 | --- | --- | --- |
 | `f` | callable | Scatter [mag] at any predictor value. |
 
+### saturation.magnitudeScatter
+
+`magnitudeScatter(magCorr, resid, floor=0.0, total=nan, minPerBin=20, nBins=8, maxErr=1.0)`
+
+The corrected stars' own scatter around Gaia as a smooth function of their corrected magnitude.
+
+Given as a function of the predictor (the radius), every star of one radius gets one error, and the radius comes in 0.25 px steps: in an error-magnitude plot the corrected stars fall on short horizontal dashes stacked above the saturation limit.  As a function of the corrected magnitude they lie on one smooth curve that continues the unsaturated stars' errors.
+
+The calibration stars are split by ``magCorr`` into up to ``nBins`` groups of at least ``minPerBin``; each group's robust scatter beyond ``floor`` (quadrature) is taken, and a straight line is fitted through them (weighted by their numbers).  Fainter than the faintest group the error stays at that group's value; brighter than the brightest it keeps growing along the line (never below the brightest group's value): a star brighter than every calibration star is less well known, not better.  At most ``maxErr``.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `magCorr, resid` | array-like | Per calibration star: corrected magnitude and Gaia residual after the correction [mag]. |
+| `floor` | `float`, optional | Scatter unsaturated stars show against Gaia [mag]. |
+| `total` | `float`, optional | Overall scatter, used when fewer than 3 groups qualify. |
+| `minPerBin, nBins` | `int`, optional | Smallest group, most groups. |
+| `maxErr` | `float`, optional | Largest error returned [mag]. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `f` | callable | Error [mag] at any corrected magnitude. |
+
 ### saturation.applySaturationCorrection
 
 `applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None, verbose=True, predictor='radius', extrapolate=True)`
 
 Add ``satRadius``, ``satPredictor``, ``satCorr``, ``satCorrApplied``, ``satCorrExtrap``, ``psfMagCorr`` and ``psfMagCorrErr``.
 
-The curve is a function of ``predictor`` (`satPredictor`; ``satRadius`` is always the median radius).  With ``extrapolate``, a saturated star outside the curve's range gets the value of the curve's nearest end (one whose predictor cannot be measured: the median of the curve), is flagged in ``satCorrExtrap``, and its correction error is the scatter of all corrected stars plus, in quadrature, the spread of the curve (the robust sigma of its bin values): the correction could be anywhere on the curve.  Beyond a curve that ends at a jump (`correctionCurve`) the last value is known to be wrong: those stars are flagged but not corrected, with the size of the curve's last value as their error.  Without ``extrapolate`` such stars keep ``psfMag``.
+The curve is a function of ``predictor`` (`satPredictor`; ``satRadius`` is always the median radius).  With ``extrapolate``, a saturated star outside the curve's range gets the value of the curve's nearest end (one whose predictor cannot be measured: the median of the curve), is flagged in ``satCorrExtrap``, and its correction error is that of a corrected star of its magnitude plus, in quadrature, the spread of the curve (the robust sigma of its bin values): the correction could be anywhere on the curve.  Beyond a curve that ends at a jump (`correctionCurve`) the last value is known to be wrong: those stars are flagged but not corrected, with the size of the curve's last value as their error.  Without ``extrapolate`` such stars keep ``psfMag``.
 
-``psfMagCorrErr`` is ``psfMagErr`` for every star the correction did not touch; for a corrected one, ``psfMagErr`` plus, in quadrature, the scatter of the calibration stars around the curve at its radius (`correctionScatter`, beyond what unsaturated stars show against Gaia, smoothed over the bins by `smoothScatter`).  The fit's ``psfMagErr`` counts the photons of the wings only, not how well the masked core's light is recovered, which dominates: on LSSTCam 0.1-0.2 mag against 3-10 mmag.
+``psfMagCorrErr`` is ``psfMagErr`` for every star the correction did not touch; for a corrected one, ``psfMagErr`` plus, in quadrature, the scatter of the calibration stars around the curve at its corrected magnitude (beyond what unsaturated stars show against Gaia; `magnitudeScatter`, a smooth function of the magnitude, so the errors continue the unsaturated stars' smoothly).  The fit's ``psfMagErr`` counts the photons of the wings only, not how well the masked core's light is recovered, which dominates: on LSSTCam 0.1-0.2 mag against 3-10 mmag.
 
 | Parameter | Type | Description |
 | --- | --- | --- |

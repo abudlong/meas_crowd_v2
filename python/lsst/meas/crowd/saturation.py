@@ -52,7 +52,8 @@ says which one corrects a detector's saturated Gaia stars best, by cross-validat
 
 __all__ = ["SAT_CORRECTION_FILE", "excludedRadius", "gaiaColourResiduals", "correctionCurve", "writeCorrectionFile",
            "correctionScatter", "applySaturationCorrection",
-           "maskedAreaRadius", "PREDICTORS", "satPredictor", "comparePredictors", "smoothScatter"]
+           "maskedAreaRadius", "PREDICTORS", "satPredictor", "comparePredictors", "smoothScatter",
+           "magnitudeScatter"]
 
 import numpy as np
 
@@ -567,6 +568,66 @@ def smoothScatter(centres, scatters, counts, total):
     return lambda x: np.clip(np.polyval(p, np.clip(np.asarray(x, float), lo, hi)), smin, smax)
 
 
+def magnitudeScatter(magCorr, resid, floor=0.0, total=np.nan, minPerBin=20, nBins=8, maxErr=1.0):
+    """The corrected stars' own scatter around Gaia as a smooth function of their corrected magnitude.
+
+    Given as a function of the predictor (the radius), every star of one radius gets one error, and
+    the radius comes in 0.25 px steps: in an error-magnitude plot the corrected stars fall on short
+    horizontal dashes stacked above the saturation limit.  As a function of the corrected magnitude
+    they lie on one smooth curve that continues the unsaturated stars' errors.
+
+    The calibration stars are split by ``magCorr`` into up to ``nBins`` groups of at least
+    ``minPerBin``; each group's robust scatter beyond ``floor`` (quadrature) is taken, and a straight
+    line is fitted through them (weighted by their numbers).  Fainter than the faintest group the
+    error stays at that group's value; brighter than the brightest it keeps growing along the line
+    (never below the brightest group's value): a star brighter than every calibration star is less
+    well known, not better.  At most ``maxErr``.
+
+    Parameters
+    ----------
+    magCorr, resid : array-like
+        Per calibration star: corrected magnitude and Gaia residual after the correction [mag].
+    floor : `float`, optional
+        Scatter unsaturated stars show against Gaia [mag].
+    total : `float`, optional
+        Overall scatter, used when fewer than 3 groups qualify.
+    minPerBin, nBins : `int`, optional
+        Smallest group, most groups.
+    maxErr : `float`, optional
+        Largest error returned [mag].
+
+    Returns
+    -------
+    f : callable
+        Error [mag] at any corrected magnitude.
+    """
+    x = np.asarray(magCorr, float)
+    r = np.asarray(resid, float)
+    ok = np.isfinite(x) & np.isfinite(r)
+    x, r = x[ok], r[ok]
+    k = min(nBins, len(x) // max(minPerBin, 1))
+    if k < 3:
+        val = float(total) if np.isfinite(total) else 0.0
+        return lambda v: np.full(np.shape(v), min(val, maxErr))
+    o = np.argsort(x)
+    groups = np.array_split(o, k)
+    cen = np.array([np.median(x[g]) for g in groups])
+    num = np.array([len(g) for g in groups], float)
+    sig = np.array([1.4826 * np.median(np.abs(r[g] - np.median(r[g]))) for g in groups])
+    own = np.sqrt(np.clip(sig ** 2 - floor ** 2, 0.0, None))
+    p = np.polyfit(cen, own, 1, w=np.sqrt(num))
+    bright, faint = float(cen.min()), float(cen.max())
+    lo = float(own.min())
+    atBright = float(np.polyval(p, bright))
+
+    def f(v):
+        v = np.asarray(v, float)
+        out = np.polyval(p, np.clip(v, bright, faint))
+        out = np.where(v < bright, np.maximum(np.polyval(p, v), atBright), out)
+        return np.clip(out, lo, maxErr)
+    return f
+
+
 def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None, colourKw=None,
                               verbose=True, predictor="radius", extrapolate=True):
     """Add ``satRadius``, ``satPredictor``, ``satCorr``, ``satCorrApplied``, ``satCorrExtrap``,
@@ -575,16 +636,16 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None,
     The curve is a function of ``predictor`` (`satPredictor`; ``satRadius`` is always the median
     radius).  With ``extrapolate``, a saturated star outside the curve's range gets the value of the
     curve's nearest end (one whose predictor cannot be measured: the median of the curve), is
-    flagged in ``satCorrExtrap``, and its correction error is the scatter of all corrected stars
-    plus, in quadrature, the spread of the curve (the robust sigma of its bin values): the
-    correction could be anywhere on the curve.  Beyond a curve that ends at a jump (`correctionCurve`)
+    flagged in ``satCorrExtrap``, and its correction error is that of a corrected star of its
+    magnitude plus, in quadrature, the spread of the curve (the robust sigma of its bin values):
+    the correction could be anywhere on the curve.  Beyond a curve that ends at a jump (`correctionCurve`)
     the last value is known to be wrong: those stars are flagged but not corrected, with the size
     of the curve's last value as their error.  Without ``extrapolate`` such stars keep ``psfMag``.
 
     ``psfMagCorrErr`` is ``psfMagErr`` for every star the correction did not touch; for a corrected
     one, ``psfMagErr`` plus, in quadrature, the scatter of the calibration stars around the curve
-    at its radius (`correctionScatter`, beyond what unsaturated stars show against Gaia, smoothed
-    over the bins by `smoothScatter`).  The fit's
+    at its corrected magnitude (beyond what unsaturated stars show against Gaia; `magnitudeScatter`,
+    a smooth function of the magnitude, so the errors continue the unsaturated stars' smoothly).  The fit's
     ``psfMagErr`` counts the photons of the wings only, not how well the masked core's light is
     recovered, which dominates: on LSSTCam 0.1-0.2 mag against 3-10 mmag.
 
@@ -681,7 +742,9 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None,
                 scat, tot = correctionScatter(pred[inCal], delta[inCal] - corr[inCal], edges,
                                               floor=floor)
                 info.update(scatters=scat, scatter=tot, floor=floor)
-                corrErr[use] = smoothScatter(c, scat, k, tot)(pred[use])
+                errOfMag = magnitudeScatter((mag - corr)[inCal], delta[inCal] - corr[inCal], floor=floor,
+                                            total=tot)
+                corrErr[use] = errOfMag((mag - corr)[use])
                 if extrapolate:
                     extrap = sat & ~use & np.isfinite(mag)
                     hasP = extrap & np.isfinite(pred)
@@ -689,11 +752,14 @@ def applySaturationCorrection(cat, bad, x0=0, y0=0, minStars=None, curveKw=None,
                     corr[extrap & ~hasP] = float(np.median(m))
                     spread = 1.4826 * float(np.median(np.abs(m - np.median(m))))
                     tot0 = tot if np.isfinite(tot) else 0.0
-                    corrErr[extrap] = np.hypot(tot0, spread)
                     if endsAtJump:      # beyond a jump the last value is wrong: no correction
                         beyond = hasP & (pred >= rHi)
                         corr[beyond] = 0.0
-                        corrErr[beyond] = np.hypot(tot0, abs(float(m[-1])))
+                    else:
+                        beyond = np.zeros(n, bool)
+                    own = errOfMag((mag - corr)[extrap])
+                    corrErr[extrap] = np.hypot(own, spread)
+                    corrErr[beyond] = np.hypot(errOfMag((mag - corr)[beyond]), abs(float(m[-1])))
                     applied |= extrap
                     info["nExtrap"] = int(extrap.sum())
                     cat.meta["SATXERR"] = float(np.hypot(tot0, spread))

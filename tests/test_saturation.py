@@ -330,8 +330,10 @@ class ApplyTestCase(unittest.TestCase):
         ext = np.asarray(t["satCorrExtrap"])
         self.assertTrue(ext[low].all())
         np.testing.assert_allclose(np.asarray(t["satCorr"])[low], info["medians"][0])
-        np.testing.assert_allclose(np.asarray(t["psfMagCorrErr"])[low],
-                                   np.hypot(0.005, t.meta["SATXERR"]), rtol=1e-6)
+        m_ = info["medians"]
+        spread = 1.4826 * np.median(np.abs(m_ - np.median(m_)))
+        err = np.asarray(t["psfMagCorrErr"])
+        self.assertTrue(np.all(err[low] >= np.hypot(0.005, spread) - 1e-9))   # the curve's spread added
         self.assertEqual(info["nExtrap"], int(ext.sum()))
         self.assertFalse(ext[len(rad):].any())                          # unsaturated: never
         t2, bad2, _ = _catalogue()
@@ -367,14 +369,28 @@ class ApplyTestCase(unittest.TestCase):
         np.testing.assert_array_equal(sat.smoothScatter(c[:2], [0.1, 0.2], [9, 9], 0.3)(c), 0.3)
 
     def testCorrectedErrorIsSmooth(self):
-        """psfMagCorrErr of the corrected stars follows the radius smoothly (no bands)."""
+        """psfMagCorrErr of corrected stars is one smooth function of psfMagCorr (no dashes)."""
         t, bad, rad = _catalogue(satNoise=0.10)
         sat.applySaturationCorrection(t, bad, verbose=False)
         on = np.asarray(t["satCorrApplied"]) & ~np.asarray(t["satCorrExtrap"])
-        r, e = np.asarray(t["satPredictor"])[on], np.asarray(t["psfMagCorrErr"])[on]
-        o = np.argsort(r)
-        d = np.diff(e[o])
-        self.assertTrue(np.all(d >= -1e-12) or np.all(d <= 1e-12))       # monotonic in radius
+        mc = np.asarray(t["psfMagCorr"])[on]
+        own = np.sqrt(np.asarray(t["psfMagCorrErr"])[on] ** 2 - 0.005 ** 2)
+        o = np.argsort(mc)
+        d = np.diff(own[o])
+        self.assertTrue(np.all(d >= -1e-9) or np.all(d <= 1e-9))         # monotonic in magnitude
+        self.assertAlmostEqual(np.median(own), 0.10, delta=0.02)
+
+    def testMagnitudeScatter(self):
+        """A line through the groups' scatter; grows beyond the brightest; few stars: the total."""
+        rng = np.random.default_rng(3)
+        m = rng.uniform(12, 15, 4000)
+        sig = 0.05 + 0.05 * (15 - m)                                    # brighter: worse
+        f = sat.magnitudeScatter(m, rng.normal(0, sig), floor=0.0)
+        np.testing.assert_allclose(f(np.array([12.5, 13.5, 14.5])), [0.175, 0.125, 0.075], atol=0.015)
+        self.assertGreater(float(f(10.0)), float(f(12.2)))                  # beyond: keeps growing
+        self.assertAlmostEqual(float(f(17.0)), float(f(14.9)), delta=0.01)  # fainter: held
+        self.assertLessEqual(float(f(-50.0)), 1.0)
+        np.testing.assert_array_equal(sat.magnitudeScatter(m[:30], m[:30] * 0, total=0.3)(m[:5]), 0.3)
 
     def testCorrectionScatter(self):
         r = np.r_[np.full(50, 5.5), np.full(50, 8.5), np.full(3, 11.5)]

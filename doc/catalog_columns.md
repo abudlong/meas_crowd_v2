@@ -181,7 +181,7 @@ adds or refreshes these columns without refitting.
 | `satCorrApplied` | bool | – | The correction was applied: saturated, inside the curve's range, or outside it by extrapolation (`satCorrExtrap`) |
 | `satCorrExtrap` | bool | – | Saturated star outside the curve's range: corrected with the curve's nearest end (or not at all beyond a jump), error from the curve's spread.  Cut these for the cleanest bright end |
 | `psfMagCorr` | float | mag (AB) | `psfMag − satCorr`: use it instead of `psfMag` for bright stars.  `psfMag` itself is kept as fitted |
-| `psfMagCorrErr` | float | mag | The error to use with `psfMagCorr`: `psfMagErr` for stars the correction did not touch; for corrected saturated stars, `psfMagErr` plus, in quadrature, the scatter of the calibration stars around the curve at their radius (a straight line through the bins' values, so the errors vary smoothly), beyond the scatter unsaturated stars show against Gaia (`SATFLOOR`); for `satCorrExtrap` stars, the overall scatter plus the curve's spread (`SATXERR`), or the size of its last value beyond a jump.  `psfMagErr` alone counts only the wings' photons, not how well the masked core's light is recovered (0.1–0.2 mag on LSSTCam, against 3–10 mmag).  Per-bin values in `saturation_correction.csv` (`scatterMag`), overall in `SATSCAT` |
+| `psfMagCorrErr` | float | mag | The error to use with `psfMagCorr`: `psfMagErr` for stars the correction did not touch; for corrected saturated stars, `psfMagErr` plus, in quadrature, the scatter of the calibration stars around the curve at their corrected magnitude (a straight line through groups of them, so the errors form one smooth curve, growing further for stars brighter than every calibration star), beyond the scatter unsaturated stars show against Gaia (`SATFLOOR`); for `satCorrExtrap` stars, that plus, in quadrature, the curve's spread, or the size of its last value beyond a jump.  `psfMagErr` alone counts only the wings' photons, not how well the masked core's light is recovered (0.1–0.2 mag on LSSTCam, against 3–10 mmag).  Per-bin values in `saturation_correction.csv` (`scatterMag`), overall in `SATSCAT` |
 
 ## Header keywords (table metadata)
 
@@ -205,7 +205,7 @@ shortened to 8-character keywords.
 | `SATRMIN`, `SATRMAX` | same | px or mag | `satPredictor` range of the curve (only when applied) |
 | `SATPRED` | `SATPRED` | – | What the curve is a function of (`satPredictor`) |
 | `SATNXTR` | `SATNXTR` | – | Saturated stars outside the curve's range (`satCorrExtrap`) |
-| `SATXERR` | `SATXERR` | mag | Correction error given to them (overall scatter and the curve's spread in quadrature) |
+| `SATXERR` | `SATXERR` | mag | Overall scatter and the curve's spread in quadrature (a typical error of extrapolated stars) |
 | `SATFIT0`, `SATFIT1` | same | mag | `psfMag` range the colour term of the correction was fitted on (only when applied) |
 
 The tile files' primary header also has `X0`, `Y0` (fit-box origin), `IX0`, `IY0`, `IX1`, `IY1`
