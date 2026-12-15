@@ -99,6 +99,26 @@ class ApertureTestCase(unittest.TestCase):
         self.assertAlmostEqual(ph.apertureCorrection(k, 30.0), 1.0, places=6)
 
 
+class AnnulusBackgroundTestCase(unittest.TestCase):
+    def testLevel(self):
+        """The median of the annulus, not of the star inside it."""
+        shape = (80, 80)
+        rng = np.random.default_rng(1)
+        img = 5.0 + rng.normal(0, 1, shape)
+        img += lsstStubs.place(shape, lsstStubs.gaussianComp(shape, 40.2, 39.7, 2.0, 15), 1e4)
+        good = np.ones(shape, bool)
+        lvl, err, npx = ph.annulusBackground(img, np.ones(shape), good, 40.2, 39.7, 12.0, 20.0)
+        self.assertAlmostEqual(lvl, 5.0, delta=4 * err)
+        self.assertGreater(npx, 600)
+        self.assertAlmostEqual(err, 1.2533 / np.sqrt(npx), delta=0.2 * err)
+
+    def testTooFewPixels(self):
+        shape = (40, 40)
+        good = np.zeros(shape, bool)
+        self.assertEqual(ph.annulusBackground(np.ones(shape), np.ones(shape), good, 20, 20, 5, 9),
+                         (0.0, 0.0, 0))
+
+
 class FisherErrorTestCase(unittest.TestCase):
     def testIsolatedSource(self):
         """sigma(amp) = 1 / sqrt(sum P^2 / var) for one source."""
@@ -162,6 +182,35 @@ class MeasurePhotometryTestCase(unittest.TestCase):
         np.testing.assert_allclose(t["apMinusPsf"][ok], -2.5 * np.log10(1 + t["apResidFrac"][ok]), atol=0.02)
         self.assertFalse(np.any(t["brightCorr"]))
         self.assertTrue(np.all(np.isnan(t["bcFluxFrac"])))
+
+    def testErrorFloorAndFitError(self):
+        """psfFluxErr = pixel-noise error (+) errSysFrac * flux; the fit's error is kept."""
+        import fakeRun
+        run = fakeRun.makeRun(nSide=4, seed=2)
+        old = ph.measurePhotometry(run, verbose=False, errSysFrac=-1)
+        new = ph.measurePhotometry(run, verbose=False, errSysFrac=0.01)
+        np.testing.assert_allclose(old["psfFluxErr"], old["psfFluxErrFit"])
+        np.testing.assert_allclose(new["psfFluxErrFit"], old["psfFluxErrFit"])
+        self.assertTrue(np.all(new["psfFluxErr"] >= 0.01 * np.abs(new["psfFlux"]) - 1e-9))
+        zero = ph.measurePhotometry(run, verbose=False, errSysFrac=0.0)
+        self.assertTrue(np.all(zero["psfFluxErr"] <= old["psfFluxErrFit"] + 1e-9))   # no sysFrac term
+
+    def testLocalBackground(self):
+        """Unmodelled light (a pedestal in the residual) no longer biases apMag - psfMag."""
+        import fakeRun
+        run = fakeRun.makeRun(nSide=5, seed=4)
+        ref = ph.measurePhotometry(run, verbose=False, apLocalBg=False)
+        exp = run.outerHistory[-1]["exposure"]
+        exp.image.array[...] += 3.0 * np.sqrt(np.median(exp.variance.array))
+        off = ph.measurePhotometry(run, verbose=False, apLocalBg=False)
+        on = ph.measurePhotometry(run, verbose=False, apLocalBg=True)
+        ok = (ref["psfSnr"] > 10) & np.isfinite(ref["apMinusPsf"])
+        shiftOff = np.median((off["apMinusPsf"] - ref["apMinusPsf"])[ok])
+        shiftOn = np.median((on["apMinusPsf"] - ref["apMinusPsf"])[ok])
+        self.assertLess(shiftOff, -0.005)                         # the pedestal brightens the aperture
+        self.assertLess(abs(shiftOn), abs(shiftOff) / 5)
+        self.assertTrue(np.all(on["apBg"][ok] > 0))
+        self.assertTrue(on.meta["apLocalBg"])
 
     def testPhotoCalib(self):
         import fakeRun

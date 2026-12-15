@@ -62,15 +62,17 @@ exposure has a WCS (always for a `visit_image`).
 | `extended` | bool | – | Fitted as an extended source (PSF broadened by a Gaussian, or the elliptical galaxy model) |
 | `inInterior` | bool | – | Centre lies inside the requested box (False = in the `pad` margin; fitted only so edge stars have their neighbours) |
 | `psfFlux` | float | image units (nJy) | Total flux from the joint PSF fit (the PSF is normalised to unit sum, so the amplitude is the total flux).  For bright stars it includes the flux of their per-star correction terms |
-| `psfFluxErr` | float | image units (nJy) | 1σ error of `psfFlux` from the joint fit's Fisher matrix, inverted per group of overlapping sources, so blended sources get larger, honest errors |
+| `psfFluxErr` | float | image units (nJy) | 1σ error of `psfFlux` from the joint fit's Fisher matrix, inverted per group of overlapping sources, so blended sources get larger, honest errors (fit weights: pixel variance + (0.03 × model)²).  With `photErrSysFrac` ≥ 0: the Fisher error with the pixel variance alone, plus `photErrSysFrac` × flux in quadrature |
+| `psfFluxErrFit` | float | image units (nJy) | The fit-weighted Fisher error (the default `psfFluxErr`), kept whatever `photErrSysFrac` is |
 | `psfSnr` | float | – | `psfFlux / psfFluxErr` |
 | `psfMag` | float | mag (AB) | `ZP − 2.5 log10(psfFlux)`; NaN for flux ≤ 0 |
 | `psfMagErr` | float | mag | `1.0857 × psfFluxErr / psfFlux` |
-| `apFlux` | float | image units (nJy) | Aperture flux on the image with all **other** sources' models subtracted, in a circle of radius `APRAD` (1.5 FWHM), corrected to total with the PSF's curve of growth (`APCORR`) |
+| `apFlux` | float | image units (nJy) | Aperture flux on the image with all **other** sources' models subtracted, in a circle of radius `APRAD` (1.5 FWHM), corrected to total with the PSF's curve of growth (`APCORR`).  With `apLocalBg` (default) the local background of the fit residual (`apBg` × the usable aperture area) is subtracted first |
 | `apFluxErr` | float | image units (nJy) | 1σ error of `apFlux` from the variance plane (aperture-corrected) |
 | `apCoverage` | float | 0–1 | Fraction of the aperture area on good (unmasked, finite) pixels; < 1 near masks and edges, where `apFlux` is less reliable |
 | `apCorr` | float | – | Aperture correction used for this source (`apFlux` = aperture sum / `apCorr`): the PSF's (`APCORR`) for most sources; for a star with bright-star correction terms, the PSF's times `starApertureCorrection` (its own profile, PSF + correction, out to the correction radius), since its light outside the aperture differs from the PSF's |
 | `apResidFrac` | float | – | The fit residual inside the aperture as a fraction of the source's model there: (data − model) / model, neighbours subtracted.  `apMinusPsf` of a well-fitted source follows it closely (≈ −1.0857 × `apResidFrac`); NaN without model light in the aperture |
+| `apBg` | float | image units per pixel | Local background subtracted from the aperture (`apLocalBg`): median of the fit residual (data − every model) in an annulus of `apBgFwhm` = 3–5 FWHM: light of unresolved faint stars and sky errors.  0 when off or with fewer than 20 usable pixels |
 | `brightCorr` | bool | – | The source has bright-star correction terms (`brightCorrSigma`) |
 | `bcFluxFrac` | float | – | Bright-star terms: the correction image's flux as a fraction of `psfFlux` (counted in `psfFlux` with `brightCorrFlux` = "total"); NaN without terms |
 | `bcShapeFrac` | float | – | The part of `bcFluxFrac` not in the PSF-shaped term (rings, core and shift terms) |

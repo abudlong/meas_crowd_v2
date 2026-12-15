@@ -712,7 +712,7 @@ class PsfFallbackFitTestCase(unittest.TestCase):
         self.assertEqual(len(self.syn.calls), 10)                    # ... and every other tile once
         second = [k for n, k in zip(self.syn.calls, self.syn.kws) if n == self.BAD][1]
         self.assertIs(second["refitPsf"], False)                     # the second fit: the visit PSF
-        self.assertIn("its own PSF failed the check (ap - PSF -1.50 mag)", log)
+        self.assertRegex(log, r"its own PSF failed the check \(ap - PSF -1\.[45]\d mag\)")
         self.assertIn("keeping the visit PSF fit", log)
         h = self._headers()
         self.assertEqual(h[self.BAD]["PSFMODE"], "visit")

@@ -131,6 +131,58 @@ def apertureFlux(image, variance, good, x, y, radius, x0=0, y0=0):
     return fl, err, float(f[g].sum() / area)
 
 
+def annulusBackground(image, variance, good, x, y, rIn, rOut, x0=0, y0=0, minPixels=20):
+    """Return the local background level in an annulus (robust, per pixel).
+
+    Meant for the fit residual (data - every fitted source): what is left there is light no
+    source accounts for -- faint, unresolved stars and sky errors -- which an aperture on
+    data - neighbours also collects.
+
+    Parameters
+    ----------
+    image : `numpy.ndarray`
+        Image (normally the fit residual).
+    variance : `numpy.ndarray`
+        Variance image.
+    good : `numpy.ndarray` [`bool`]
+        Usable pixels.
+    x, y : `float`
+        Centre in parent pixel coordinates.
+    rIn, rOut : `float`
+        Annulus radii [px].
+    x0, y0 : `int`, optional
+        Parent pixel coordinates of ``image[0, 0]``.
+    minPixels : `int`, optional
+        Fewer usable annulus pixels than this: no estimate.
+
+    Returns
+    -------
+    level : `float`
+        Median per pixel (0 if no estimate).
+    levelErr : `float`
+        Its error (``1.2533 * robust sigma / sqrt(N)``; 0 if no estimate).
+    nPix : `int`
+        Usable annulus pixels.
+    """
+    ny, nx = image.shape
+    r = int(np.ceil(rOut)) + 1
+    ix, iy = int(round(x)) - x0, int(round(y)) - y0
+    xa, xb = max(ix - r, 0), min(ix + r + 1, nx)
+    ya, yb = max(iy - r, 0), min(iy + r + 1, ny)
+    if xb <= xa or yb <= ya:
+        return 0.0, 0.0, 0
+    yy, xx = np.mgrid[ya:yb, xa:xb]
+    rr = np.hypot(xx + x0 - x, yy + y0 - y)
+    sel = ((rr >= rIn) & (rr <= rOut) & good[ya:yb, xa:xb] & np.isfinite(image[ya:yb, xa:xb])
+           & (variance[ya:yb, xa:xb] > 0))
+    v = image[ya:yb, xa:xb][sel]
+    if len(v) < minPixels:
+        return 0.0, 0.0, int(len(v))
+    med = float(np.median(v))
+    sig = 1.4826 * float(np.median(np.abs(v - med)))
+    return med, 1.2533 * sig / np.sqrt(len(v)), int(len(v))
+
+
 def apertureCorrection(kernel, radius):
     """Return the fraction of a PSF kernel's flux inside a radius.
 
@@ -422,7 +474,8 @@ def compareWithGaia(phot, gaia, matchRadiusPx=1.0, offsetMinSnr=50.0, verbose=Tr
 
 # FITS header keywords (<= 8 characters) of the photometry catalogue's metadata
 FITS_META_KEYS = dict(zeroPoint="ZP", zeroPointSource="ZPSRC", apertureRadiusPx="APRAD",
-                      apertureCorrection="APCORR", fwhmPx="FWHM")
+                      apertureCorrection="APCORR", fwhmPx="FWHM", errSysFrac="ERRSYS",
+                      apLocalBg="APLOCBG", apBgInnerPx="APBGIN", apBgOuterPx="APBGOUT")
 
 
 def fitsMeta(meta):
@@ -450,7 +503,8 @@ def fitsMeta(meta):
 
 
 def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=None,
-                      gaiaMatchPx=1.0, starApCorr=True):
+                      gaiaMatchPx=1.0, starApCorr=True, errSysFrac=None, apLocalBg=None,
+                      apBgFwhm=None):
     """Measure PSF and aperture magnitudes of a run's sources.
 
     Parameters
@@ -474,6 +528,21 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
         star's own profile (PSF + correction) instead of the PSF's (`starApertureCorrection`).
         Their profile differs from the PSF out to the correction radius, so the PSF's correction
         does not restore their light outside the aperture.  False = the PSF's, for every star.
+    errSysFrac : `float`, optional
+        ``psfFluxErr`` = the Fisher error with the PIXEL variance (image variance + the run's
+        ``poissonK`` term) and this fractional floor added in quadrature: one systematic error
+        per star.  The fit's weights add ``sysFrac * model`` per pixel; as an error that makes a
+        bright star's error depend on how many of its pixels are usable (a saturated star loses its
+        core, grown mask and bleed trail), though most of that difference is real: the masked core's light is
+        lost either way.  That error is kept as ``psfFluxErrFit``.  None = the run's
+        ``photErrSysFrac`` (default -1); a negative value = the fit's error (``psfFluxErrFit``).
+    apLocalBg : `bool`, optional
+        Subtract the local background of the fit residual (median in an annulus, `annulusBackground`)
+        from the aperture flux: unresolved faint stars add light to the aperture that the PSF fit
+        does not count, which pulled ``apMinusPsf`` negative at the faint end.  None = the run's
+        ``apLocalBg`` (default True).
+    apBgFwhm : `tuple` [`float`, `float`], optional
+        Inner and outer annulus radius [FWHM].  None = the run's ``apBgFwhm`` (default (3, 5)).
 
     Returns
     -------
@@ -500,7 +569,22 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
     xy = S["xy"]
     n = len(xy)
     flux = np.asarray(res["amps"], float) if len(res["amps"]) == n else np.asarray(fit["amps"], float)
-    ferr = fisherFluxErrors(fit["comps"], fit["variance"], good, n)
+    cfg = getattr(run, "config", None) or {}
+    if errSysFrac is None:
+        errSysFrac = float(cfg.get("photErrSysFrac", -1.0))
+    if apLocalBg is None:
+        apLocalBg = bool(cfg.get("apLocalBg", True))
+    if apBgFwhm is None:
+        apBgFwhm = tuple(cfg.get("apBgFwhm", (3.0, 5.0)))
+    ferrFit = fisherFluxErrors(fit["comps"], fit["variance"], good, n)
+    if errSysFrac is not None and errSysFrac >= 0:
+        # pixel noise only (the image variance + the photon noise the run added), plus one floor
+        # per star: no per-pixel model term, so masked pixels do not inflate a bright star's error
+        pixVar = var + float(final.get("poissonK", 0.0) or 0.0) * np.clip(res["modelFull"], 0, None)
+        ferrStat = fisherFluxErrors(fit["comps"], pixVar, good, n)
+        ferr = np.hypot(ferrStat, errSysFrac * np.abs(flux))
+    else:
+        ferr = ferrFit
     zp, how = (zeroPoint, "given") if zeroPoint is not None else zeroPointFromRun(run)
     psf = exp.getPsf()
     c = bb.getCenter()
@@ -512,6 +596,8 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
     ape = np.full(n, np.nan)
     cov = np.zeros(n)
     apc = np.full(n, apcorr)
+    apBg = np.zeros(n)
+    rIn, rOut = apBgFwhm[0] * fwhm, apBgFwhm[1] * fwhm
     # diagnostics: the fit residual inside the aperture (every source), and the bright-star terms
     apResid = np.full(n, np.nan)
     isBc = np.zeros(n, bool)
@@ -544,6 +630,12 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
                 apc[j] = apcorr * starApertureCorrection(own, own + corrJ, xy[j, 0], xy[j, 1],
                                                          radius, X0, Y0)
         fl, er, cv = apertureFlux(img, var, good, xy[j, 0], xy[j, 1], radius, X0, Y0)
+        if apLocalBg and np.isfinite(fl):
+            lvl, lvlErr, _ = annulusBackground(resid, var, good, xy[j, 0], xy[j, 1], rIn, rOut, X0, Y0)
+            used = cv * np.pi * radius ** 2          # aperture area on usable pixels
+            fl -= lvl * used
+            er = float(np.hypot(er, lvlErr * used))
+            apBg[j] = lvl
         ap[j], ape[j], cov[j] = fl / apc[j], er / apc[j], cv
         mod = apertureFlux(img - resid, var, good, xy[j, 0], xy[j, 1], radius, X0, Y0)[0]
         if np.isfinite(mod) and mod > 0:
@@ -580,6 +672,7 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
         t["inInterior"] = ((xy[:, 0] >= ib.getMinX() - .5) & (xy[:, 0] <= ib.getMaxX() + .5) &
                            (xy[:, 1] >= ib.getMinY() - .5) & (xy[:, 1] <= ib.getMaxY() + .5))
     t["psfFlux"], t["psfFluxErr"] = flux, ferr
+    t["psfFluxErrFit"] = ferrFit
     with np.errstate(divide="ignore", invalid="ignore"):
         t["psfSnr"] = np.where(ferr > 0, flux / ferr, 0.0)
     t["psfMag"], t["psfMagErr"] = pm, pme
@@ -588,12 +681,15 @@ def measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=
     t["apMag"], t["apMagErr"] = am, ame
     t["apMinusPsf"] = am - pm
     t["apResidFrac"] = apResid
+    t["apBg"] = apBg
     t["brightCorr"] = isBc
     t["bcFluxFrac"], t["bcShapeFrac"], t["bcApFrac"] = bcFrac, bcShapeFrac, bcApFrac
     t["bcChi2Before"], t["bcChi2After"], t["bcNSat"] = bcChi2Before, bcChi2After, bcNSat
     t["bcNSatCore"] = bcNSatCore
     t.meta.update(zeroPoint=zp, zeroPointSource=how, apertureRadiusPx=radius,
-                  apertureCorrection=apcorr, fwhmPx=fwhm)
+                  apertureCorrection=apcorr, fwhmPx=fwhm,
+                  errSysFrac=float(errSysFrac) if errSysFrac is not None else -1.0,
+                  apLocalBg=bool(apLocalBg), apBgInnerPx=rIn, apBgOuterPx=rOut)
     if verbose:
         ok = np.isfinite(t["apMinusPsf"]) & (t["psfSnr"] > 20) & (cov > 0.95) & ~t["extended"]
         med = np.nanmedian(t["apMinusPsf"][ok]) if ok.any() else np.nan

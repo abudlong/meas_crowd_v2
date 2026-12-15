@@ -2,7 +2,7 @@
 
 Every public function and class of `lsst.meas.crowd`: what it does, its parameters (with types and defaults) and what it returns.  Generated from the docstrings by `doc/make_function_reference.py`; do not edit by hand (run `python doc/make_function_reference.py` after changing a docstring).  How the pipeline fits together is in [pipeline_guide.md](pipeline_guide.md); the output catalogue in [catalog_columns.md](catalog_columns.md).
 
-206 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
+207 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
 
 ## Start here
 
@@ -31,7 +31,7 @@ Every public function and class of `lsst.meas.crowd`: what it does, its paramete
 | [`pipeline`](#pipeline) | the driver: run the pipeline on cutouts from Gaia starting positions, inner / outer loops, PSF refinement, diagnostics | 46 |
 | [`session`](#session) | load a visit, cut out regions, set up the PSF; configuration; saving runs | 19 |
 | [`gaiaCatalog`](#gaiacatalog) | the Gaia catalogue and the starting positions of each cutout | 4 |
-| [`photometry`](#photometry) | PSF and aperture photometry, errors, the Gaia comparison | 10 |
+| [`photometry`](#photometry) | PSF and aperture photometry, errors, the Gaia comparison | 11 |
 | [`plotting`](#plotting) | final data / model / residual plots and residual diagnostics | 9 |
 | [`stagePlots`](#stageplots) | plots of the intermediate stages and pass-to-pass comparison | 6 |
 | [`sourcePlots`](#sourceplots) | per-source cutouts, cross-sections and magnitudes | 3 |
@@ -1505,6 +1505,7 @@ Magnitudes of the fitted sources.
 | --- | --- |
 | [`fluxToMag`](#photometryfluxtomag) | Convert fluxes (and errors) to magnitudes. |
 | [`apertureFlux`](#photometryapertureflux) | Sum the flux in a circular aperture. |
+| [`annulusBackground`](#photometryannulusbackground) | Return the local background level in an annulus (robust, per pixel). |
 | [`apertureCorrection`](#photometryaperturecorrection) | Return the fraction of a PSF kernel's flux inside a radius. |
 | [`starApertureCorrection`](#photometrystaraperturecorrection) | Return how a star's own profile changes the PSF aperture correction. |
 | [`fisherFluxErrors`](#photometryfisherfluxerrors) | Return the 1-sigma errors of jointly fitted amplitudes. |
@@ -1551,6 +1552,30 @@ Sum the flux in a circular aperture.
 | `flux` | `float` | Aperture flux (NaN if the aperture misses the image). |
 | `fluxErr` | `float` | Its error. |
 | `coverage` | `float` | Fraction of the aperture area on good pixels. |
+
+### photometry.annulusBackground
+
+`annulusBackground(image, variance, good, x, y, rIn, rOut, x0=0, y0=0, minPixels=20)`
+
+Return the local background level in an annulus (robust, per pixel).
+
+Meant for the fit residual (data - every fitted source): what is left there is light no source accounts for -- faint, unresolved stars and sky errors -- which an aperture on data - neighbours also collects.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `image` | `numpy.ndarray` | Image (normally the fit residual). |
+| `variance` | `numpy.ndarray` | Variance image. |
+| `good` | `numpy.ndarray` [`bool`] | Usable pixels. |
+| `x, y` | `float` | Centre in parent pixel coordinates. |
+| `rIn, rOut` | `float` | Annulus radii [px]. |
+| `x0, y0` | `int`, optional | Parent pixel coordinates of ``image[0, 0]``. |
+| `minPixels` | `int`, optional | Fewer usable annulus pixels than this: no estimate. |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `level` | `float` | Median per pixel (0 if no estimate). |
+| `levelErr` | `float` | Its error (``1.2533 * robust sigma / sqrt(N)``; 0 if no estimate). |
+| `nPix` | `int` | Usable annulus pixels. |
 
 ### photometry.apertureCorrection
 
@@ -1674,7 +1699,7 @@ Long names are shortened (`FITS_META_KEYS`, else the first 8 characters, upper c
 
 ### photometry.measurePhotometry
 
-`measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=None, gaiaMatchPx=1.0, starApCorr=True)`
+`measurePhotometry(run, apertureFwhm=1.5, zeroPoint=None, verbose=True, gaia=None, gaiaMatchPx=1.0, starApCorr=True, errSysFrac=None, apLocalBg=None, apBgFwhm=None)`
 
 Measure PSF and aperture magnitudes of a run's sources.
 
@@ -1687,6 +1712,9 @@ Measure PSF and aperture magnitudes of a run's sources.
 | `gaia` | `astropy.table.Table` or `bool`, optional | The Gaia catalogue for the Gaia comparison columns of `compareWithGaia`; None (default) uses the run's own (``run.gaia``, the catalogue it started from) if it has one, False leaves the columns out. |
 | `gaiaMatchPx` | `float`, optional | Gaia match radius for sources that did not start from a Gaia position [px]. |
 | `starApCorr` | `bool`, optional | For stars with bright-star correction terms, correct the aperture flux to total with the star's own profile (PSF + correction) instead of the PSF's (`starApertureCorrection`). Their profile differs from the PSF out to the correction radius, so the PSF's correction does not restore their light outside the aperture.  False = the PSF's, for every star. |
+| `errSysFrac` | `float`, optional | ``psfFluxErr`` = the Fisher error with the PIXEL variance (image variance + the run's ``poissonK`` term) and this fractional floor added in quadrature: one systematic error per star.  The fit's weights add ``sysFrac * model`` per pixel; as an error that makes a bright star's error depend on how many of its pixels are usable (a saturated star loses its core, grown mask and bleed trail), though most of that difference is real: the masked core's light is lost either way.  That error is kept as ``psfFluxErrFit``.  None = the run's ``photErrSysFrac`` (default -1); a negative value = the fit's error (``psfFluxErrFit``). |
+| `apLocalBg` | `bool`, optional | Subtract the local background of the fit residual (median in an annulus, `annulusBackground`) from the aperture flux: unresolved faint stars add light to the aperture that the PSF fit does not count, which pulled ``apMinusPsf`` negative at the faint end.  None = the run's ``apLocalBg`` (default True). |
+| `apBgFwhm` | `tuple` [`float`, `float`], optional | Inner and outer annulus radius [FWHM].  None = the run's ``apBgFwhm`` (default (3, 5)). |
 
 | Returns | Type | Description |
 | --- | --- | --- |

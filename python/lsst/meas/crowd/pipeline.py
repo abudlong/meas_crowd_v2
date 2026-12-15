@@ -83,6 +83,16 @@ PIPELINE_DEFAULTS = dict(
     fitGaiaOffset=True,      # remove a global WCS-vs-data offset first
     subtractInitialBg=True,  # subtract session.bgImage in pass 1
     keepAllFits=False,       # keep full fits (all PSF stamps) in every snapshot
+    # ---- photometry catalogue (measurePhotometry)
+    photErrSysFrac=-1.0,     # (optional; < 0 = off, the default) psfFluxErr = Fisher error with the
+    #   PIXEL variance + this fraction of the flux in quadrature (one floor per star), instead of the
+    #   fit's error, whose weights carry a 3% model term per pixel.  Tested: it does NOT remove the
+    #   larger errors of saturated stars -- masking a core costs real information either way (r < 4 px
+    #   masked: 3.5 -> 4.9 mmag fit-weighted, 2.4 -> 3.5 mmag with a 2 mmag floor).  The fit's error
+    #   is always kept as psfFluxErrFit
+    apLocalBg=True,          # aperture fluxes minus the local background of the fit residual (median
+    apBgFwhm=(3.0, 5.0),     #   in this annulus [FWHM]): faint unresolved stars no longer pull
+    #   apMag - psfMag negative at the faint end
     # ---- saturated / bright stars
     minPsfCoverage=0.5,      # drop sources with less than this fraction of their PSF's light on
                               #   usable pixels (centred on masked edges, trails, bad columns);
