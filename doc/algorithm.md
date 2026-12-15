@@ -130,14 +130,9 @@ Then each iteration:
    rings with angular modes up to m = 4 (wing and halo structure), and narrow core terms (a
    central spike and thin rings at 0–4 px, possibly off-centre with modes up to m = 2) because
    bright stars' cores are sharper than the PSF.  These terms are part of the star's light.
-   With `brightCorrFlux` = `"projected"` (the default) the correction image adds the flux a PSF fit
-   gives it, sum(img·P)/sum(P·P): the way a star without terms has its light that differs from the
-   PSF counted in `psfFlux`, so the photometry does not step where the terms switch on.  `"total"`
-   adds all the light of the correction image (the rings and core terms carry light too, and the
-   aperture flux always includes it), including the rings' light out to 4 FWHM that a faint star's
-   `psfFlux` does not count: on the LSSTCam six-band tests the corrected stars came out 15–50 mmag
-   brighter than the same stars fitted without terms in r, z and y, a step at the onset that drew a
-   straight line through the CMDs (`"projected"`: ≤ 9 mmag in colour).  `"psf"` adds only the PSF-shaped flux term (the original behaviour, which leaves
+   With `brightCorrFlux` = `"total"` (the default) all the light of the correction image is added
+   to `psfFlux` (the rings and core terms carry light too, and the aperture flux always includes
+   it); `"psf"` adds only the PSF-shaped flux term (the original behaviour, which leaves
    apMag − psfMag offset for corrected stars).  `"shared"` is `"total"`, but where corrected stars
    overlap, `shareCorrections` pools their correction light and gives each pixel's sum to the
    stars in proportion to their PSF models there (it made no measurable difference on LSSTCam).
