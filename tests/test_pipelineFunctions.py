@@ -315,6 +315,29 @@ class SaturationLevelTestCase(unittest.TestCase):
         self.assertEqual(pl.saturationLevel(exp, P)[0], 1.2e5)
 
 
+class InterpolatedSatPixelsTestCase(unittest.TestCase):
+    """satPixels = "interpolated": SAT / INTRP pixels are used like data (as the LSST pipeline)."""
+
+    def testBitmask(self):
+        m = lsstStubs.FakeMask(np.zeros((4, 4), int))
+        m.planes = dict(m.planes, INTRP=128, CR=256)
+        bad = m.getPlaneBitMask("SAT") | m.getPlaneBitMask("INTRP") | m.getPlaneBitMask("BAD") | 256
+        self.assertEqual(pl.interpolatedSatBitmask(m, bad, "mask"), bad)
+        out = pl.interpolatedSatBitmask(m, bad, "interpolated")
+        self.assertEqual(out, m.getPlaneBitMask("BAD") | 256)       # BAD and CR stay masked
+
+    def testMissingPlane(self):
+        m = lsstStubs.FakeMask(np.zeros((4, 4), int))               # no INTRP plane
+        bad = m.getPlaneBitMask("SAT") | m.getPlaneBitMask("EDGE")
+        self.assertEqual(pl.interpolatedSatBitmask(m, bad, "interpolated"), m.getPlaneBitMask("EDGE"))
+
+    def testOption(self):
+        self.assertEqual(pl._params({})["satPixels"], "mask")
+        self.assertEqual(pl._params(dict(satPixels="interpolated"))["satPixels"], "interpolated")
+        with self.assertRaises(ValueError):
+            pl._params(dict(satPixels="fill"))
+
+
 class RingMimicTestCase(unittest.TestCase):
     def _case(self, lobes):
         n, s0, h = 120, 1.9, 12

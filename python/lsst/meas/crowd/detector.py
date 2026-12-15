@@ -205,7 +205,12 @@ def saveTileProducts(run, path, phot=None, meta=None):
     data = np.asarray(exp.image.array, np.float32)
     model = np.asarray(res["modelFull"], np.float32)
     var = np.asarray(exp.variance.array, np.float32)
-    bad = (((exp.mask.array & run.badBitmask) != 0) | ~np.isfinite(data)).astype(np.uint8)
+    badBits = int(run.badBitmask)
+    try:                     # SAT always counts as bad here: with satPixels="interpolated" the fit
+        badBits |= exp.mask.getPlaneBitMask("SAT")   # uses those pixels, but the stitch's saturation
+    except Exception:        # correction needs the saturated area (its radius drives the curve)
+        pass
+    bad = (((exp.mask.array & badBits) != 0) | ~np.isfinite(data)).astype(np.uint8)
     hdr = fits.Header()
     hdr["X0"], hdr["Y0"] = bb.getMinX(), bb.getMinY()
     hdr["IX0"], hdr["IY0"] = ib.getMinX(), ib.getMinY()

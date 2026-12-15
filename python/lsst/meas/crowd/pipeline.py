@@ -94,6 +94,15 @@ PIPELINE_DEFAULTS = dict(
     apBgFwhm=(3.0, 5.0),     #   in this annulus [FWHM]): faint unresolved stars no longer pull
     #   apMag - psfMag negative at the faint end
     # ---- saturated / bright stars
+    satPixels="mask",        # "mask": saturated cores (SAT, INTRP) are left out and the star is fitted
+    #   from its wings (plus satGrowPx / trailWingPx / nearSatFrac); its error is honest but jumps at
+    #   the saturation limit, and it has no aperture flux.  "interpolated": as the LSST pipeline,
+    #   the ISR's interpolated values in SAT / INTRP pixels are used like data (in the fit and the
+    #   aperture; no grown mask, no trail wings, no near-saturated cut): the magnitude and its error
+    #   run on smoothly through the saturation limit, but a saturated star's flux is biased faint
+    #   (the interpolated core is lower than the real one).  The stitch's Gaia-calibrated
+    #   correction (psfMagCorr) then works against the radius of the SAT area instead of the masked
+    #   one.  BAD, CR, EDGE stay masked either way
     minPsfCoverage=0.5,      # drop sources with less than this fraction of their PSF's light on
                               #   usable pixels (centred on masked edges, trails, bad columns);
                               #   sources near saturated pixels are exempt (0 = off)
@@ -368,6 +377,8 @@ def _params(cfg):
     P["tFloor"] = min(P["tFloor"], P["thresholdMin"])
     if P["refitPsf"] is True:                   # the PSF refit between passes is PIFF's
         P["refitPsf"] = "piff"
+    if P["satPixels"] not in ("mask", "interpolated"):
+        raise ValueError(f"satPixels must be 'mask' or 'interpolated', not {P['satPixels']!r}")
     if P["refitPsf"] not in (None, False, "piff"):
         raise ValueError(f"refitPsf must be 'piff' or False, not {P['refitPsf']!r} (the residual-"
                          f"stack and re-detection refits were removed: PIFF does better)")
@@ -1882,6 +1893,35 @@ def trailWingMask(image, mask, trailBits, maxGrow=10, minLen=30, nSigma=3.0, max
         if any(grown) or any(ext):
             info.append((sl[1].start, sl[1].stop - 1, sl[0].start, sl[0].stop - 1, *grown, *ext))
     return wing & ~trail, info
+
+
+def interpolatedSatBitmask(mask, badBitmask, mode):
+    """Return the bad-pixel bitmask for a ``satPixels`` mode.
+
+    Parameters
+    ----------
+    mask : `lsst.afw.image.Mask`
+        The cutout's mask (for the plane bits).
+    badBitmask : `int`
+        Bits of pixels to ignore.
+    mode : `str`
+        ``"mask"``: unchanged; ``"interpolated"``: without SAT and INTRP, so the ISR's interpolated
+        values are used like data (as the LSST pipeline does).
+
+    Returns
+    -------
+    badBitmask : `int`
+        The bits to ignore.
+    """
+    if mode != "interpolated":
+        return int(badBitmask)
+    drop = 0
+    for nm in ("SAT", "INTRP"):
+        try:
+            drop |= mask.getPlaneBitMask(nm)
+        except Exception:
+            pass
+    return int(badBitmask) & ~int(drop)
 
 
 def saturationLevel(exposure, P):
@@ -5039,7 +5079,16 @@ def runAdaptivePipeline(exposureCrop, psf, badBitmask, gaiaXy=None, gaiaRows=Non
     cutout.setPsf(psf)
     cb = cutout.getBBox()
     c = cb.getCenter()
-    if P["trailWingPx"]:
+    interp = P["satPixels"] == "interpolated"
+    if interp:
+        badBitmask = interpolatedSatBitmask(cutout.mask, badBitmask, "interpolated")
+        nSat = int(((cutout.mask.array & cutout.mask.getPlaneBitMask("SAT")) != 0).sum())
+        lvl, how = saturationLevel(cutout, P)
+        print(f"saturated pixels: interpolated values used like data (satPixels='interpolated', as the "
+              f"LSST pipeline); {nSat} SAT px; no grown mask, trail wings or near-saturated cut"
+              + ("" if "interpolated" in how or lvl is None else
+                 " -- WARNING: the SAT pixels do not look interpolated (raw saturated values?)"))
+    if P["trailWingPx"] and not interp:
         tb = 0
         for nm in ("SAT", "INTRP"):
             try:
@@ -5058,7 +5107,7 @@ def runAdaptivePipeline(exposureCrop, psf, badBitmask, gaiaXy=None, gaiaRows=Non
                       f"beyond them is still elevated ({int(wing.sum())} px masked): "
                       + ", ".join(f"x {a}-{b} y {c}-{d} sides +{g0}/+{g1} px, ends +{e0}/+{e1} px"
                                   for a, b, c, d, g0, g1, e0, e1 in tinfo[:6]))
-    if P["satGrowPx"]:
+    if P["satGrowPx"] and not interp:
         from scipy.ndimage import binary_dilation
         sat = (cutout.mask.array & cutout.mask.getPlaneBitMask("SAT")) != 0
         if sat.any():
@@ -5068,7 +5117,7 @@ def runAdaptivePipeline(exposureCrop, psf, badBitmask, gaiaXy=None, gaiaRows=Non
             cutout.mask.array[grown] |= bit
             badBitmask = badBitmask | bit
             print(f"excluding {int(grown.sum())} px within {P['satGrowPx']}px of saturated pixels")
-    if P["nearSatFrac"]:
+    if P["nearSatFrac"] and not interp:
         lvl, how = saturationLevel(cutout, P)
         if lvl is None:
             print(f"near-saturated cores: {how}")

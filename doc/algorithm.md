@@ -84,6 +84,7 @@ Start of `runAdaptivePipeline`, once per cutout.
 
 | Step | What and why | Option (default) |
 | --- | --- | --- |
+| Saturated pixels | `"mask"`: SAT and INTRP pixels are left out and a saturated star is fitted from its wings (honest error, but it jumps at the saturation limit, and the star has no aperture flux).  `"interpolated"`: as the LSST pipeline, the ISR's interpolated values are used like data in the fit and the aperture, and the three steps below are skipped: magnitudes and errors run on smoothly through the saturation limit, but saturated fluxes are biased faint until the stitch's Gaia correction (§8) takes the bias out against the radius of the SAT area | `satPixels` ("mask") |
 | Grow the saturated mask | Pixels next to saturated ones are non-linear or carry spilled charge; they are excluded too | `satGrowPx` (2 px) |
 | Near-saturated cores | Optional: exclude pixels above a fraction of the saturation level and fit those stars from their wings | `nearSatFrac` (0 = off) |
 | Saturated-star zones | A band around each saturated blob (following its shape, so bleed trails stay narrow) where halo and spike speckle would otherwise become fake sources: other sources need S/N ≥ 10 there, and the residual check ignores the zones | `satZoneFwhm` (2), `satZoneScale` (1), `satZoneSnr` (10), `satZoneMinPx` (4) |
@@ -415,11 +416,13 @@ Off by default (they did not help on the test data): a median-stack core correct
   the total flux), plus the bright-star correction terms' flux.
 - **PSF flux error** from the joint fit's Fisher matrix, inverted per group of overlapping
   sources, so blended sources get larger, honest errors.  It uses the effective variance, so it
-  includes the 3 % model allowance.
+  includes the 3 % model allowance (`photErrSysFrac` ≥ 0: the pixel variance plus one floor per
+  star instead; the fit's error is always kept as `psfFluxErrFit`).
 - **Aperture flux:** on the image with every *other* source's model subtracted, in a circle of
   1.5 FWHM, divided by the PSF's curve of growth at that radius (aperture correction) to give a
-  total flux; `apCoverage` is the unmasked fraction of the aperture.  `ap − PSF` ≈ 0 for
-  well-fitted point sources.
+  total flux; `apCoverage` is the unmasked fraction of the aperture.  With `apLocalBg` (on) the
+  local background of the fit residual (median in an annulus of 3–5 FWHM: unresolved faint stars,
+  sky errors) is subtracted first (`apBg`).  `ap − PSF` ≈ 0 for well-fitted point sources.
 - **Magnitudes:** AB, with the exposure's PhotoCalib zero point (31.4 for nJy images).
 - **Gaia comparison:** each source is linked to the Gaia star it started from, or matched to
   the nearest unclaimed Gaia star within 1 px; position offsets (px and mas, fitted − Gaia) and

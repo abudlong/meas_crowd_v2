@@ -2,7 +2,7 @@
 
 Every public function and class of `lsst.meas.crowd`: what it does, its parameters (with types and defaults) and what it returns.  Generated from the docstrings by `doc/make_function_reference.py`; do not edit by hand (run `python doc/make_function_reference.py` after changing a docstring).  How the pipeline fits together is in [pipeline_guide.md](pipeline_guide.md); the output catalogue in [catalog_columns.md](catalog_columns.md).
 
-207 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
+208 functions and 5 classes in 14 modules.  Everything listed here can be used as `crowd.<name>` after `import lsst.meas.crowd as crowd`, or from its module (`from lsst.meas.crowd import photometry`).  Names starting with `_` are internal helpers and are not listed.
 
 ## Start here
 
@@ -28,7 +28,7 @@ Every public function and class of `lsst.meas.crowd`: what it does, its paramete
 
 | Module | Role | Public functions / classes |
 | --- | --- | --- |
-| [`pipeline`](#pipeline) | the driver: run the pipeline on cutouts from Gaia starting positions, inner / outer loops, PSF refinement, diagnostics | 46 |
+| [`pipeline`](#pipeline) | the driver: run the pipeline on cutouts from Gaia starting positions, inner / outer loops, PSF refinement, diagnostics | 47 |
 | [`session`](#session) | load a visit, cut out regions, set up the PSF; configuration; saving runs | 19 |
 | [`gaiaCatalog`](#gaiacatalog) | the Gaia catalogue and the starting positions of each cutout | 4 |
 | [`photometry`](#photometry) | PSF and aperture photometry, errors, the Gaia comparison | 11 |
@@ -61,6 +61,7 @@ Adaptive, iterative joint PSF-fitting pipeline starting from Gaia positions.
 | [`disableSpeedups`](#pipelinedisablespeedups) | Undo `enableSpeedups` and empty the caches. |
 | [`estimateGaiaOffset`](#pipelineestimategaiaoffset) | Measure the global offset between the image and the Gaia positions. |
 | [`trailWingMask`](#pipelinetrailwingmask) | Pixels beside masked bleed trails that still carry trail light (data-driven). |
+| [`interpolatedSatBitmask`](#pipelineinterpolatedsatbitmask) | Return the bad-pixel bitmask for a ``satPixels`` mode. |
 | [`saturationLevel`](#pipelinesaturationlevel) | Estimate the saturation level of an image. |
 | [`measureModelError`](#pipelinemeasuremodelerror) | Measure the PSF model error as a fraction of the model per pixel. |
 | [`satZones`](#pipelinesatzones) | Find the zones around saturated stars. |
@@ -255,6 +256,22 @@ Every masked region (``trailBits``) at least ``minLen`` px long and three times 
 | --- | --- | --- |
 | `wing` | `numpy.ndarray` [`bool`] | Pixels to mask in addition. |
 | `info` | `list` [`tuple`] | Per changed trail: (x0, x1, y0, y1, px grown on the low side, on the high side, px extended beyond the low end, beyond the high end). |
+
+### pipeline.interpolatedSatBitmask
+
+`interpolatedSatBitmask(mask, badBitmask, mode)`
+
+Return the bad-pixel bitmask for a ``satPixels`` mode.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `mask` | `lsst.afw.image.Mask` | The cutout's mask (for the plane bits). |
+| `badBitmask` | `int` | Bits of pixels to ignore. |
+| `mode` | `str` | ``"mask"``: unchanged; ``"interpolated"``: without SAT and INTRP, so the ISR's interpolated values are used like data (as the LSST pipeline does). |
+
+| Returns | Type | Description |
+| --- | --- | --- |
+| `badBitmask` | `int` | The bits to ignore. |
 
 ### pipeline.saturationLevel
 

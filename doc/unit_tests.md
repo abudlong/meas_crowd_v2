@@ -200,6 +200,9 @@ The joint fit itself is replaced by a plain least-squares fit where the test nee
 | `ModelErrorTestCase.testRecoversModelError` | Measuring the PSF model error ε | 121 stars whose truth differs from the model by 0.5 % per pixel | ε = 0.005 ± 0.0015 |
 | `ModelErrorTestCase.testZeroForPerfectModel` | ... and zero when the model is right | the same with ε = 0 | ε = 0 |
 | `SaturationLevelTestCase.testLevels` | Saturation level from the SAT pixels | SAT pixels at 98000; then interpolated SAT pixels and one bright pixel at 60000; then no SAT; then a given level | 98000; 60000 ("lower bound"); None; the given 1.2×10⁵ |
+| `InterpolatedSatPixelsTestCase.testBitmask` | `satPixels = "interpolated"` drops SAT and INTRP from the bad bits | SAT, INTRP, BAD and CR bits | "mask": unchanged; "interpolated": only BAD and CR left |
+| `InterpolatedSatPixelsTestCase.testMissingPlane` | A mask without an INTRP plane | SAT and EDGE bits | only EDGE left |
+| `InterpolatedSatPixelsTestCase.testOption` | The option's default and validation | `_params` | default "mask"; "interpolated" accepted; anything else raises ValueError |
 | `RingMimicTestCase.testSmoothRing` | Removing fake sources on a bright star's ring | a bright star with a smooth ring, 6 fake sources on the ring, 2 real faint stars nearby | exactly the 6 fakes removed |
 | `RingMimicTestCase.testDiffractionLobes` | ... with 4-fold diffraction lobes | the same with lobes and 4 fakes on them | exactly the 4 fakes removed |
 | `SplitAndPolishTestCase.testSplitFindsPairs` | Splitting unresolved pairs | 8 single stars and 5 pairs 2.6 px apart, each pair fitted as one source | 5 sources added, one next to each pair, none at a single star |
